@@ -64,6 +64,8 @@ type Handler struct {
 	proxyDHCPEnabled   bool
 	AdminTLSStatus     func() string
 	BootAuthReady      func() bool
+	NBDEnabled         bool
+	NFSEnabled         bool
 	httpPort           int
 	serverAddr         string
 	smbPort            int
@@ -1576,7 +1578,7 @@ func (h *Handler) ExtractImage(w http.ResponseWriter, r *http.Request) {
 
 	bootFiles, err := h.extractImageFiles(filename, image)
 	if err != nil {
-		h.sendJSON(w, http.StatusInternalServerError, Response{Success: false, Error: err.Error()})
+		h.sendImageOperationError(w, err)
 		return
 	}
 
@@ -1600,9 +1602,16 @@ func (h *Handler) ExtractImageByFilename(filename string) error {
 }
 
 func (h *Handler) extractImageFiles(filename string, image *models.Image) (*extractor.BootFiles, error) {
-	mu := h.bootWimLock(filename)
-	mu.Lock()
-	defer mu.Unlock()
+	var files *extractor.BootFiles
+	err := h.runImageOperation(filename, "Scanning ISO...", func(reporter *extractor.ProgressReporter) error {
+		var err error
+		files, err = h.extractImageFilesLocked(filename, image, reporter)
+		return err
+	})
+	return files, err
+}
+
+func (h *Handler) extractImageFilesLocked(filename string, image *models.Image, reporter *extractor.ProgressReporter) (*extractor.BootFiles, error) {
 	log.Printf("Admin: Starting kernel/initrd extraction - %s (re-extract: %v)", filename, image.Extracted)
 
 	ext, err := extractor.New(h.isoDir)
@@ -1612,34 +1621,14 @@ func (h *Handler) extractImageFiles(filename string, image *models.Image) (*extr
 
 	isoPath := filepath.Join(h.isoDir, filename)
 
-	reporter := extractor.NewProgressReporter()
-	reporter.SetStage("Scanning ISO...")
 	if info, statErr := os.Stat(isoPath); statErr == nil {
 		reporter.SetTotalBytes(info.Size())
 	}
 	ext.SetProgress(reporter)
 
-	state := &extractionState{reporter: reporter, status: "running"}
-	h.extractionMu.Lock()
-	h.extractionStates[filename] = state
-	h.extractionMu.Unlock()
-	defer func() {
-		go func() {
-			time.Sleep(5 * time.Second)
-			h.extractionMu.Lock()
-			delete(h.extractionStates, filename)
-			h.extractionMu.Unlock()
-		}()
-	}()
-
 	reporter.SetStage("Extracting boot files...")
 	bootFiles, err := ext.Extract(isoPath)
 	if err != nil {
-		h.extractionMu.Lock()
-		state.status = "error"
-		state.errMsg = err.Error()
-		h.extractionMu.Unlock()
-
 		image.ExtractionError = err.Error()
 		h.storage.UpdateImage(filename, image)
 		return nil, fmt.Errorf("Failed to extract boot files: %v", err)
@@ -1696,7 +1685,8 @@ func (h *Handler) extractImageFiles(filename string, image *models.Image) (*extr
 	if models.IsWindowsDistro(bootFiles.Distro) {
 		h.discardStaleBootWimBackup(filename)
 	}
-	if bootFiles.Distro == "windows" {
+	if bootFiles.Distro == models.DistroWindows || bootFiles.Distro == models.DistroWindows7 {
+		reporter.SetStage("Patching Windows boot.wim for SMB...")
 		image.SMBInstallEnabled = h.patchWindowsBootWim(filename)
 		if image.SMBInstallEnabled {
 			image.SMBPatchFingerprint = h.computeSMBPatchFingerprint(image)
@@ -1712,11 +1702,6 @@ func (h *Handler) extractImageFiles(filename string, image *models.Image) (*extr
 	log.Printf("Admin: Image extraction completed - %s (distro: %s, kernel: %s, initrd: %s)",
 		filename, bootFiles.Distro, bootFiles.Kernel, bootFiles.Initrd)
 
-	reporter.SetStage("Complete")
-	h.extractionMu.Lock()
-	state.status = "done"
-	h.extractionMu.Unlock()
-
 	return bootFiles, nil
 }
 
@@ -1729,6 +1714,10 @@ func (h *Handler) ExtractProgress(w http.ResponseWriter, r *http.Request) {
 
 	h.extractionMu.RLock()
 	state, ok := h.extractionStates[filename]
+	var progress imageOperationProgress
+	if ok {
+		progress = state.snapshot()
+	}
 	h.extractionMu.RUnlock()
 
 	if !ok {
@@ -1736,13 +1725,7 @@ func (h *Handler) ExtractProgress(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	snap := state.reporter.Snapshot()
-	h.sendJSON(w, http.StatusOK, Response{Success: true, Data: map[string]any{
-		"status":  state.status,
-		"stage":   snap.Stage,
-		"percent": snap.Percent,
-		"error":   state.errMsg,
-	}})
+	h.sendJSON(w, http.StatusOK, Response{Success: true, Data: progress})
 }
 
 func (h *Handler) PatchImageSMB(w http.ResponseWriter, r *http.Request) {
@@ -3352,7 +3335,11 @@ func (dm *DownloadManager) Error(filename, errMsg string) {
 func (dm *DownloadManager) Get(filename string) *DownloadProgress {
 	dm.mu.RLock()
 	defer dm.mu.RUnlock()
-	return dm.downloads[filename]
+	if p := dm.downloads[filename]; p != nil {
+		snapshot := *p
+		return &snapshot
+	}
+	return nil
 }
 
 func (dm *DownloadManager) GetAll() []*DownloadProgress {
@@ -3360,7 +3347,8 @@ func (dm *DownloadManager) GetAll() []*DownloadProgress {
 	defer dm.mu.RUnlock()
 	result := make([]*DownloadProgress, 0, len(dm.downloads))
 	for _, p := range dm.downloads {
-		result = append(result, p)
+		snapshot := *p
+		result = append(result, &snapshot)
 	}
 	return result
 }
@@ -3524,12 +3512,14 @@ func (h *Handler) downloadISO(url, filename, destPath string, opts downloadOptio
 	downloadMgr.Add(url, filename, resp.ContentLength)
 	downloadMgr.SetVerification(filename, verification, expected)
 
-	out, err := os.Create(destPath)
+	// Scans and PXE clients must only see the final path once the download is complete.
+	out, err := os.CreateTemp(filepath.Dir(destPath), ".bootimus-download-*.partial")
 	if err != nil {
 		log.Printf("Failed to create file %s: %v", destPath, err)
 		downloadMgr.Error(filename, err.Error())
 		return
 	}
+	defer os.Remove(out.Name())
 	defer out.Close()
 
 	buffer := make([]byte, 32*1024)
@@ -3544,7 +3534,6 @@ func (h *Handler) downloadISO(url, filename, destPath string, opts downloadOptio
 			if writeErr != nil {
 				log.Printf("Failed to write to file %s: %v", destPath, writeErr)
 				downloadMgr.Error(filename, writeErr.Error())
-				os.Remove(destPath)
 				return
 			}
 			downloaded += int64(n)
@@ -3557,39 +3546,50 @@ func (h *Handler) downloadISO(url, filename, destPath string, opts downloadOptio
 		if err != nil {
 			log.Printf("Failed to download ISO %s: %v", filename, err)
 			downloadMgr.Error(filename, err.Error())
-			os.Remove(destPath)
 			return
 		}
 	}
 
+	if err := out.Close(); err != nil {
+		log.Printf("Failed to close downloaded image %s: %v", filename, err)
+		downloadMgr.Error(filename, err.Error())
+		return
+	}
+
 	actual := hex.EncodeToString(hasher.Sum(nil))
 	if expected != "" && actual != expected {
-		out.Close()
-		os.Remove(destPath)
 		log.Printf("Checksum mismatch for %s: expected %s, got %s", filename, expected, actual)
 		downloadMgr.SetVerification(filename, "mismatch", expected)
 		downloadMgr.Error(filename, fmt.Sprintf("SHA-256 mismatch: expected %s but the download hashed to %s; the file has been removed", expected, actual))
 		return
 	}
-	if expected != "" {
-		downloadMgr.SetVerification(filename, "verified", actual)
-	}
-
 	syncFile := models.SyncFile{Name: strings.TrimSuffix(filename, filepath.Ext(filename)), Filename: filename, Size: downloaded}
 	if strings.EqualFold(filepath.Ext(filename), ".efi") {
-		img, err := uki.Inspect(destPath)
+		img, err := uki.Inspect(out.Name())
 		if err != nil {
 			log.Printf("Downloaded %s is not a unified kernel image: %v", filename, err)
 			downloadMgr.Error(filename, "not a unified kernel image")
-			os.Remove(destPath)
 			return
 		}
 		syncFile.BootMethod = imagescan.BootMethodUKI
 		syncFile.BootParams = img.Cmdline
 	}
 
-	downloadMgr.Complete(filename)
-	log.Printf("Completed ISO download: %s (%d bytes)", filename, downloaded)
+	if _, err := os.Lstat(destPath); !os.IsNotExist(err) {
+		if err == nil {
+			err = fmt.Errorf("an image with this filename already exists")
+		}
+		downloadMgr.Error(filename, err.Error())
+		return
+	}
+	if err := os.Rename(out.Name(), destPath); err != nil {
+		log.Printf("Failed to publish downloaded image %s: %v", filename, err)
+		downloadMgr.Error(filename, err.Error())
+		return
+	}
+	if expected != "" {
+		downloadMgr.SetVerification(filename, "verified", actual)
+	}
 
 	if h.storage != nil {
 		isoFiles := []models.SyncFile{syncFile}
@@ -3626,6 +3626,8 @@ func (h *Handler) downloadISO(url, filename, destPath string, opts downloadOptio
 			}
 		}
 	}
+	downloadMgr.Complete(filename)
+	log.Printf("Completed ISO download: %s (%d bytes)", filename, downloaded)
 }
 
 func (h *Handler) GetDownloadProgress(w http.ResponseWriter, r *http.Request) {

@@ -3,6 +3,7 @@ package admin
 import (
 	"archive/tar"
 	"compress/gzip"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -10,6 +11,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"bootimus/internal/extractor"
+	"bootimus/internal/models"
 )
 
 func (h *Handler) DownloadNetboot(w http.ResponseWriter, r *http.Request) {
@@ -46,42 +50,55 @@ func (h *Handler) DownloadNetboot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var filesExtracted int
+	err = h.runImageOperation(filename, "Downloading netboot files...", func(_ *extractor.ProgressReporter) error {
+		var err error
+		filesExtracted, err = h.downloadNetbootFiles(filename, image)
+		if err != nil {
+			return err
+		}
+		image.NetbootAvailable = true
+		return h.storage.UpdateImage(filename, image)
+	})
+	if err != nil {
+		h.sendImageOperationError(w, err)
+		return
+	}
+
+	h.sendJSON(w, http.StatusOK, Response{
+		Success: true,
+		Message: fmt.Sprintf("Netboot files downloaded and extracted successfully (%d files)", filesExtracted),
+		Data: map[string]interface{}{
+			"files_extracted":   filesExtracted,
+			"netboot_available": true,
+		},
+	})
+}
+
+func (h *Handler) downloadNetbootFiles(filename string, image *models.Image) (int, error) {
+	if image.NetbootURL == "" {
+		return 0, errors.New("no netboot URL configured for this image")
+	}
 	imageDir := filepath.Join(h.isoDir, strings.TrimSuffix(filename, filepath.Ext(filename))+"-netboot")
 	if err := os.MkdirAll(imageDir, 0755); err != nil {
-		h.sendJSON(w, http.StatusInternalServerError, Response{
-			Success: false,
-			Error:   fmt.Sprintf("Failed to create netboot directory: %v", err),
-		})
-		return
+		return 0, fmt.Errorf("Failed to create netboot directory: %w", err)
 	}
 
 	log.Printf("Downloading netboot tarball from: %s", image.NetbootURL)
 
 	resp, err := http.Get(image.NetbootURL)
 	if err != nil {
-		h.sendJSON(w, http.StatusInternalServerError, Response{
-			Success: false,
-			Error:   fmt.Sprintf("Failed to download netboot tarball: %v", err),
-		})
-		return
+		return 0, fmt.Errorf("Failed to download netboot tarball: %w", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		h.sendJSON(w, http.StatusInternalServerError, Response{
-			Success: false,
-			Error:   fmt.Sprintf("Failed to download: HTTP %d", resp.StatusCode),
-		})
-		return
+		return 0, fmt.Errorf("Failed to download: HTTP %d", resp.StatusCode)
 	}
 
 	gzReader, err := gzip.NewReader(resp.Body)
 	if err != nil {
-		h.sendJSON(w, http.StatusInternalServerError, Response{
-			Success: false,
-			Error:   fmt.Sprintf("Failed to create gzip reader: %v", err),
-		})
-		return
+		return 0, fmt.Errorf("Failed to create gzip reader: %w", err)
 	}
 	defer gzReader.Close()
 
@@ -94,11 +111,7 @@ func (h *Handler) DownloadNetboot(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 		if err != nil {
-			h.sendJSON(w, http.StatusInternalServerError, Response{
-				Success: false,
-				Error:   fmt.Sprintf("Failed to read tar: %v", err),
-			})
-			return
+			return 0, fmt.Errorf("Failed to read tar: %w", err)
 		}
 
 		targetPath := filepath.Join(imageDir, header.Name)
@@ -161,34 +174,17 @@ func (h *Handler) DownloadNetboot(w http.ResponseWriter, r *http.Request) {
 	})
 
 	if vmlinuzPath == "" || initrdPath == "" {
-		h.sendJSON(w, http.StatusInternalServerError, Response{
-			Success: false,
-			Error:   "Netboot files downloaded but vmlinuz/initrd not found in tarball",
-		})
-		return
+		return 0, errors.New("Netboot files downloaded but vmlinuz/initrd not found in tarball")
 	}
 
 	imageRootDir := filepath.Join(h.isoDir, strings.TrimSuffix(filename, filepath.Ext(filename)))
 	if err := copyFile(vmlinuzPath, filepath.Join(imageRootDir, "vmlinuz")); err != nil {
-		log.Printf("Warning: Failed to copy vmlinuz: %v", err)
+		return 0, fmt.Errorf("copy netboot kernel: %w", err)
 	}
 	if err := copyFile(initrdPath, filepath.Join(imageRootDir, "initrd")); err != nil {
-		log.Printf("Warning: Failed to copy initrd: %v", err)
+		return 0, fmt.Errorf("copy netboot initrd: %w", err)
 	}
-
-	image.NetbootAvailable = true
-	if err := h.storage.UpdateImage(filename, image); err != nil {
-		log.Printf("Warning: Failed to update image netboot status: %v", err)
-	}
-
-	h.sendJSON(w, http.StatusOK, Response{
-		Success: true,
-		Message: fmt.Sprintf("Netboot files downloaded and extracted successfully (%d files)", filesExtracted),
-		Data: map[string]interface{}{
-			"files_extracted":   filesExtracted,
-			"netboot_available": true,
-		},
-	})
+	return filesExtracted, nil
 }
 
 func copyFile(src, dst string) error {

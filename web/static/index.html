@@ -555,6 +555,10 @@
                         </button>
                         <input type="search" class="toolbar-filter" placeholder="Filter images…" oninput="applyTableFilter('images', this.value, renderImagesTable)">
                     </div>
+                    <details id="image-downloads-panel" class="image-downloads-panel" hidden>
+                        <summary id="image-downloads-summary">Downloads</summary>
+                        <div id="image-downloads-list" class="image-downloads-list"></div>
+                    </details>
                     <div id="images-bulk-actions" class="toolbar bulk-toolbar" style="display: none;">
                         <span id="images-bulk-count" style="color: var(--text-secondary); font-size: 13px;"></span>
                         <button class="btn" type="button" onclick="bulkSetImagesEnabled(true)" title="Enable selected images">
@@ -2110,15 +2114,10 @@
                     <label>Description</label>
                     <textarea name="description" placeholder="Optional description" rows="3"></textarea>
                 </div>
-                <div id="download-progress-container" style="display: none; margin-top: 15px;">
-                    <div class="progress-bar">
-                        <div class="progress-fill" id="download-progress-bar" style="width: 0%"></div>
-                    </div>
-                    <div class="progress-text" id="download-progress-text">0% - 0 B/s</div>
-                </div>
                 <button type="submit" class="btn btn-primary" id="download-submit-btn">Start Download</button>
-                <button type="button" class="btn" onclick="closeModal('download-modal')">Cancel</button>
+                <button type="button" class="btn" onclick="closeModal('download-modal')">Done</button>
             </form>
+            <div id="download-modal-list" class="image-downloads-list"></div>
         </div>
     </div>
 
@@ -2580,6 +2579,7 @@
             </div>
 
             <div style="margin-top: 20px; padding-top: 20px; border-top: 1px solid var(--border); display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+                <button id="image-props-recommended-btn" class="btn" onclick="applyRecommendedFromProperties()" title="Select the recommended boot method and prepare its boot files">Apply Recommended Settings</button>
                 <button id="image-props-extract-btn" class="btn" style="display: none;" onclick="extractFromProperties()">Extract</button>
                 <button id="image-props-patch-smb-btn" class="btn" style="display: none;" onclick="patchSmbFromProperties()" title="Rewrite boot.wim so WinPE auto-mounts the SMB share and launches setup.exe">Patch SMB</button>
                 <button id="image-props-unpatch-smb-btn" class="btn" style="display: none;" onclick="unpatchSmbFromProperties()" title="Restore the original boot.wim and remove the SMB share">Unpatch SMB</button>
@@ -2588,7 +2588,7 @@
                 <button id="image-props-delete-btn" class="btn btn-danger" onclick="deleteFromProperties()">Delete</button>
                 <div style="flex: 1;"></div>
                 <button class="btn" onclick="closeModal('image-properties-modal')">Cancel</button>
-                <button class="btn btn-primary" onclick="saveImageProperties()" data-i18n="props.action.save_properties">Save Properties</button>
+                <button id="image-props-save-btn" class="btn btn-primary" onclick="saveImageProperties()" data-i18n="props.action.save_properties">Save Properties</button>
             </div>
         </div>
     </div>

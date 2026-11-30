@@ -1580,6 +1580,8 @@ func (s *Server) setupAdminInterface(mux *http.ServeMux) {
 	log.Println("Setting up admin interface")
 
 	adminHandler := admin.NewHandler(s.config.Storage, s.config.DataDir, s.config.ISODir, s.config.BootDir, Version, s, s.toolsManager, s.config.WOLBroadcastAddr, s.config.ProfileManager, s.config.ProxyDHCPEnabled, s.config.HTTPPort, s.config.ServerAddr, s.config.WindowsSMBPort, s.smbManager, s.config.WindowsSMBEnabled, s.autoInstallLib)
+	adminHandler.NFSEnabled = s.config.NFSEnabled
+	adminHandler.NBDEnabled = s.config.NBDEnabled
 	adminHandler.AdminTLSStatus = s.AdminTLSStatus
 	adminHandler.BootAuthReady = s.AdminTLSEnabled
 	mux.HandleFunc("/boot-auth", s.handleBootAuthentication)
@@ -1758,6 +1760,8 @@ func (s *Server) setupAdminInterface(mux *http.ServeMux) {
 
 	mux.HandleFunc("/api/images/extract", adminWrap(adminHandler.ExtractImage))
 	mux.HandleFunc("/api/images/extract-progress", readWrap(adminHandler.ExtractProgress))
+	mux.HandleFunc("/api/images/jobs", readWrap(adminHandler.ImageJobs))
+	mux.HandleFunc("/api/images/recommended-settings", adminWrap(adminHandler.ApplyRecommendedSettings))
 	mux.HandleFunc("/api/images/redetect", adminWrap(adminHandler.RedetectImage))
 	mux.HandleFunc("/api/images/boot-candidates", readWrap(adminHandler.BootFileCandidates))
 	mux.HandleFunc("/api/images/patch-smb", adminWrap(adminHandler.PatchImageSMB))

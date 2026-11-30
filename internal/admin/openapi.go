@@ -134,6 +134,8 @@ var APISections = []APISection{
 		{Method: "GET", Path: "/api/images/verify", Summary: "Progress and result of a running verification.", Params: []APIParam{qFilename("ISO filename")}},
 		{Method: "POST", Path: "/api/images/extract", Summary: "Extract the kernel and initrd from an ISO.", Params: []APIParam{qFilename("ISO filename")}},
 		{Method: "GET", Path: "/api/images/extract-progress", Summary: "Extraction progress.", Params: []APIParam{qFilename("ISO filename")}, ReadOnly: true},
+		{Method: "GET", Path: "/api/images/jobs", Summary: "Download and image operation progress.", ReadOnly: true},
+		{Method: "POST", Path: "/api/images/recommended-settings", Summary: "Apply the recommended settings and prepare an image for boot.", Params: []APIParam{qFilename("ISO filename")}},
 		{Method: "POST", Path: "/api/images/redetect", Summary: "Re-run distribution detection and boot parameter resolution.", Params: []APIParam{qFilename("ISO filename")}},
 		{Method: "GET", Path: "/api/images/boot-candidates", Summary: "Kernel and initrd files found in the extracted ISO.", Params: []APIParam{qFilename("ISO filename")}, ReadOnly: true},
 		{Method: "GET", Path: "/api/images/files", Summary: "List the extracted files of an image.", Params: []APIParam{qFilename("ISO filename")}, ReadOnly: true},

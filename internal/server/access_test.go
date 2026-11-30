@@ -31,6 +31,7 @@ var viewerReadRoutes = map[string]bool{
 	"/api/tools":                     true,
 	"/api/tools/progress":            true,
 	"/api/images/extract-progress":   true,
+	"/api/images/jobs":               true,
 	"/api/images/boot-candidates":    true,
 	"/api/profiles":                  true,
 	"/api/iso-catalog":               true,

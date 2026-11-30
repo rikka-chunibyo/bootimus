@@ -50,6 +50,7 @@ test('the image list stays scrolled during extraction and after it completes', a
   let finishExtraction!: () => void;
   const extractionDone = new Promise<void>(resolve => { finishExtraction = resolve; });
   let extracted = false;
+  let extracting = false;
   let polls = 0;
 
   await page.route(/\/api\/images$/, route => route.fulfill({
@@ -57,13 +58,17 @@ test('the image list stays scrolled during extraction and after it completes', a
       ? [{ ...image, extracted: true, boot_method: 'kernel' }, ...images.slice(1)]
       : images },
   }));
-  await page.route('**/api/images/extract?*', async route => {
+  await page.route('**/api/images/recommended-settings?*', async route => {
+    extracting = true;
     await extractionDone;
+    extracting = false;
     extracted = true;
     await route.fulfill({ json: { success: true } });
   });
-  await page.route('**/api/images/extract-progress?*', route => route.fulfill({
-    json: { success: true, data: { status: 'running', percent: 50, stage: `Extracting files (${++polls})` } },
+  await page.route('**/api/images/jobs', route => route.fulfill({
+    json: { success: true, data: { operations: extracting
+      ? { [image.filename]: { status: 'running', percent: 50, stage: `Extracting files (${++polls})` } }
+      : {} } },
   }));
 
   try {
@@ -73,11 +78,14 @@ test('the image list stays scrolled during extraction and after it completes', a
     const row = scroller.getByRole('row').filter({ hasText: image.filename });
     await row.getByRole('cell', { name: image.name, exact: true }).click();
     const modal = page.locator('#image-properties-modal');
-    await modal.getByRole('button', { name: 'Extract', exact: true }).click();
-    await expect(modal.locator('#image-props-progress-text')).toHaveText(/Starting extraction|Extracting files/);
+    await modal.getByRole('button', { name: 'Apply Recommended Settings', exact: true }).click();
+    await expect(modal.locator('#image-props-progress-text')).toHaveText(/Applying recommended settings|Extracting files/);
     await modal.getByRole('button', { name: 'Cancel', exact: true }).click();
 
     const progress = row.locator('.progress-text');
+    await expect(progress).toHaveText(/Extracting files/);
+    await page.reload();
+    await openTab(page, 'images');
     await expect(progress).toHaveText(/Extracting files/);
     const scrollTop = await scroller.evaluate(element => {
       element.scrollTop = 300;
@@ -95,6 +103,44 @@ test('the image list stays scrolled during extraction and after it completes', a
   } finally {
     finishExtraction();
   }
+});
+
+test('concurrent ISO downloads retain independent progress across closing and reloading', async ({ page }) => {
+  const downloads = new Map<string, { filename: string; url: string; status: string; percentage: number; total_bytes: number }>();
+  await page.route('**/api/images/download', route => {
+    const { url } = route.request().postDataJSON();
+    const filename = new URL(url).pathname.slice(1);
+    downloads.set(filename, { filename, url, status: 'downloading', percentage: downloads.size ? 41 : 12, total_bytes: 100 });
+    return route.fulfill({ status: 202, json: { success: true, data: { filename } } });
+  });
+  await page.route('**/api/images/jobs', route => route.fulfill({
+    json: { success: true, data: { operations: {}, downloads: [...downloads.values()] } },
+  }));
+  await loginAsAdmin(page);
+  await openTab(page, 'images');
+  const modal = page.locator('#download-modal');
+  await page.getByRole('button', { name: 'Download ISO', exact: true }).click();
+  for (const filename of ['first.iso', 'second.iso']) {
+    await modal.locator('input[name="url"]').fill(`https://example.test/${filename}`);
+    await modal.getByRole('button', { name: 'Start Download' }).click();
+    await expect(modal.locator('#download-modal-list')).toContainText(filename);
+  }
+  await modal.getByRole('button', { name: 'Done', exact: true }).click();
+  await expect(modal).toBeHidden();
+  const panel = page.locator('#image-downloads-panel');
+  const first = panel.locator('.image-download-row').filter({ hasText: 'first.iso' });
+  const second = panel.locator('.image-download-row').filter({ hasText: 'second.iso' });
+  await expect(first).toContainText('12.0%');
+  await expect(second).toContainText('41.0%');
+
+  await page.reload();
+  await openTab(page, 'images');
+  await expect(first).toBeVisible();
+  await expect(second).toBeVisible();
+  downloads.get('first.iso')!.status = 'completed';
+  downloads.get('second.iso')!.percentage = 52;
+  await expect(first).toContainText('Downloaded');
+  await expect(second).toContainText('52.0%');
 });
 
 test('a rejected session still returns to the login screen', async ({ page }) => {
