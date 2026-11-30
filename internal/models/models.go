@@ -666,7 +666,7 @@ type BootTool struct {
 	KernelPath      string `json:"kernel_path,omitempty"`            // path within tool dir
 	InitrdPath      string `json:"initrd_path,omitempty"`            // path within tool dir
 	BootParams      string `json:"boot_params,omitempty"`            // kernel parameters ({{HTTP_URL}} replaced)
-	BootMethod      string `json:"boot_method,omitempty"`            // "kernel", "memdisk", or "chain"
+	BootMethod      string `json:"boot_method,omitempty"`            // "kernel", "memdisk", "chain", or "chain-efi-x64"
 	ArchiveType     string `json:"archive_type,omitempty"`           // "zip", "bin", or "iso"
 	DownloadURLBIOS string `json:"download_url_bios,omitempty"`      // optional BIOS variant URL (chain tools)
 	DownloadedURL   string `json:"downloaded_url,omitempty"`

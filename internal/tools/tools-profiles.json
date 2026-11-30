@@ -59,6 +59,18 @@
       "archive_type": "bin"
     },
     {
+      "name": "supergrub2",
+      "display_name": "Super Grub2 Disk (x86-64 UEFI)",
+      "description": "Find and start an installed OS on a recovered drive. Requires x86-64 UEFI.",
+      "version": "2.06s4",
+      "download_url": "https://downloads.sourceforge.net/project/supergrub2/2.06s4/super_grub2_disk_2.06s4/supergrub2-classic-2.06s4-x86_64_efi-STANDALONE.EFI",
+      "kernel_path": "supergrub2.efi",
+      "initrd_path": "",
+      "boot_params": "",
+      "boot_method": "chain-efi-x64",
+      "archive_type": "bin"
+    },
+    {
       "name": "netbootxyz",
       "display_name": "Netboot.xyz",
       "description": "Chainload into netboot.xyz for hundreds of OS installers and tools",

@@ -25,6 +25,8 @@ var embeddedTools embed.FS
 
 const RemoteToolsURL = "https://raw.githubusercontent.com/garybowers/bootimus/main/tools-profiles.json"
 
+const BootMethodChainEFIx64 = "chain-efi-x64"
+
 type ToolDefinition struct {
 	Name            string `json:"name"`
 	DisplayName     string `json:"display_name"`

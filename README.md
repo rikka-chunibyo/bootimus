@@ -147,6 +147,7 @@ Bootimus includes a built-in tools system for diagnostic and utility software. T
 | **SystemRescue** | Full rescue toolkit (file recovery, disk repair, network tools) |
 | **ShredOS** | Secure disk wiping based on nwipe |
 | **Netboot.xyz** | Chainloads into hundreds of OS installers and tools |
+| **Super Grub2 Disk** | Finds and starts installed operating systems from local drives on x86-64 UEFI clients |
 
 Download URLs are shown in the UI and can be overridden to point at local mirrors or newer versions.
 

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"bootimus/internal/models"
+	"bootimus/internal/storage/storagetest"
 	"bootimus/internal/tools"
 )
 
@@ -270,6 +271,37 @@ func TestBuildFooterToolKernelGetsInitrdName(t *testing.T) {
 	}
 	if strings.Contains(out, "memtest64.bin initrd=") {
 		t.Errorf("tools without an initrd must not get initrd=, got:\n%s", out)
+	}
+}
+
+func TestSuperGrub2ToolChainsOnX64UEFI(t *testing.T) {
+	store := storagetest.New(t)
+	manager := tools.NewManager(store, t.TempDir())
+	if err := manager.SeedTools(); err != nil {
+		t.Fatal(err)
+	}
+	tool, err := store.GetBootTool("supergrub2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool.Enabled = true
+	tool.Downloaded = true
+	if err := store.SaveBootTool(tool); err != nil {
+		t.Fatal(err)
+	}
+
+	mb := testMenuBuilder(nil)
+	mb.enabledTools = manager.GetEnabledTools("http://10.0.0.1:8080")
+	menu := mb.buildFooter()
+	for _, want := range []string{
+		"item tool-supergrub2 Super Grub2 Disk (x86-64 UEFI)\n",
+		"iseq ${platform} efi && iseq ${buildarch} x86_64 || goto tool-supergrub2-unsupported\n",
+		"chain http://10.0.0.1:8080/tools/supergrub2/supergrub2.efi || goto failed\n",
+		":tool-supergrub2-unsupported\necho This tool requires x86-64 UEFI.\ngoto failed\n",
+	} {
+		if !strings.Contains(menu, want) {
+			t.Errorf("menu is missing %q", want)
+		}
 	}
 }
 

@@ -2845,7 +2845,7 @@ const _filenameNeedsExtraction = [
     'ubuntustudio', 'budgie', 'noble', 'jammy',
     'popos', 'pop-os', 'pop_os',
     'mint', 'linuxmint',
-    'elementary', 'zorin',
+    'elementary', 'zorin', 'rescuezilla',
     'windows', 'win10', 'win11', 'win7',
     'server2019', 'server2022', 'server2025'
 ];
@@ -3036,7 +3036,7 @@ const DISTRO_LOGO_FALLBACK = 'data:image/svg+xml;utf8,' + encodeURIComponent('<s
 
 function distroLogoSrc(distro) {
     const id = (distro || '').toLowerCase().replace(/[^a-z0-9_-]/g, '');
-    return id ? `/distros/${id}.svg` : DISTRO_LOGO_FALLBACK;
+    return id && id !== 'rescuezilla' ? `/distros/${id}.svg` : DISTRO_LOGO_FALLBACK;
 }
 
 function distroLogoHTML(distro, size) {

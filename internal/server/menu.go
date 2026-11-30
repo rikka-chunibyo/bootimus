@@ -684,6 +684,10 @@ func (mb *MenuBuilder) buildFooter() string {
 		sb.WriteString(mb.bootEvent("tool", url.QueryEscape(t.Name)))
 
 		switch t.BootMethod {
+		case tools.BootMethodChainEFIx64:
+			sb.WriteString(fmt.Sprintf("iseq ${platform} efi && iseq ${buildarch} x86_64 || goto tool-%s-unsupported\n", t.Name))
+			sb.WriteString(fmt.Sprintf("chain %s || goto failed\ngoto tools\n", t.KernelURL))
+			sb.WriteString(fmt.Sprintf(":tool-%s-unsupported\necho This tool requires x86-64 UEFI.\ngoto failed\n\n", t.Name))
 		case "chain":
 			if t.KernelURLBIOS != "" {
 				sb.WriteString(fmt.Sprintf("iseq ${platform} efi && chain %s || chain %s || goto failed\n\n", t.KernelURL, t.KernelURLBIOS))

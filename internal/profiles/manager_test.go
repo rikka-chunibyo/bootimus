@@ -32,6 +32,7 @@ func TestMatchProfile_RealISOFilenames(t *testing.T) {
 		{"alpine-standard-3.20.3-x86_64.iso", "alpine"},
 		{"kali-linux-2024.3-installer-amd64.iso", "kali"},
 		{"systemrescue-11.00-amd64.iso", "systemrescue"},
+		{"rescuezilla-2.6.2-64bit.resolute.iso", "rescuezilla"},
 		{"Win11_24H2_English_x64.iso", "windows"},
 	}
 

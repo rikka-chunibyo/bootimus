@@ -148,6 +148,20 @@ func TestExtractUbuntuCasperLayout(t *testing.T) {
 	}
 }
 
+func TestExtractRescuezillaCasperLayout(t *testing.T) {
+	files, _ := extractTestISO(t, "rescuezilla-2.6.2-64bit.resolute.iso", map[string]string{
+		"/casper/vmlinuz":             "rescue-kernel",
+		"/casper/initrd.lz":           "rescue-initrd",
+		"/casper/filesystem.squashfs": "rescue-filesystem",
+	})
+	if files.Distro != "rescuezilla" || files.NetbootRequired {
+		t.Fatalf("unexpected extraction: %+v", files)
+	}
+	if got := readFileString(t, files.Initrd); got != "rescue-initrd" {
+		t.Fatalf("extracted initrd = %q", got)
+	}
+}
+
 func TestExtractDetectsSecureBootShim(t *testing.T) {
 	files := map[string]string{
 		"/casper/vmlinuz":             "casper-kernel",
