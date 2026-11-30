@@ -5,9 +5,71 @@ import (
 	"encoding/hex"
 	"os"
 	"testing"
+	"time"
+
+	"bootimus/internal/models"
 
 	"gorm.io/gorm"
 )
+
+func TestSQLiteUserLookupWaitsForImageWrite(t *testing.T) {
+	store, err := NewSQLiteStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+	if err := store.AutoMigrate(); err != nil {
+		t.Fatal(err)
+	}
+	const username = "test-admin"
+	if err := store.CreateUser(&models.User{Username: username, Enabled: true, IsAdmin: true}); err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx := store.db.Begin()
+	if tx.Error != nil {
+		t.Fatal(tx.Error)
+	}
+	defer tx.Rollback()
+	if err := tx.Create(&models.Image{Name: "Test ISO", Filename: "test.iso", Extracted: true}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	result := make(chan error, 1)
+	go func() {
+		_, err := store.GetUser(username)
+		result <- err
+	}()
+
+	ticker := time.NewTicker(time.Millisecond)
+	defer ticker.Stop()
+	timeout := time.NewTimer(2 * time.Second)
+	defer timeout.Stop()
+	for db.Stats().WaitCount == 0 {
+		select {
+		case err := <-result:
+			t.Fatalf("session lookup ran on another connection during the image write: %v", err)
+		case <-timeout.C:
+			t.Fatal("session lookup did not queue behind the image write")
+		case <-ticker.C:
+		}
+	}
+
+	if err := tx.Commit().Error; err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-result:
+		if err != nil {
+			t.Fatalf("session lookup after image write: %v", err)
+		}
+	case <-timeout.C:
+		t.Fatal("session lookup did not finish after the image write")
+	}
+}
 
 const postgresTestEnv = "BOOTIMUS_TEST_POSTGRES_DSN"
 

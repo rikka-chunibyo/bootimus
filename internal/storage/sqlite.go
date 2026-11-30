@@ -30,6 +30,14 @@ func NewSQLiteStore(dataDir string) (*SQLiteStore, error) {
 		return nil, fmt.Errorf("failed to open SQLite database: %w", err)
 	}
 
+	sqlDB, err := db.DB()
+	if err != nil {
+		return nil, fmt.Errorf("failed to get SQLite connection pool: %w", err)
+	}
+	// Queue database operations in this process so session checks and
+	// extraction metadata writes do not contend for SQLite file locks.
+	sqlDB.SetMaxOpenConns(1)
+
 	return &SQLiteStore{db: db}, nil
 }
 
