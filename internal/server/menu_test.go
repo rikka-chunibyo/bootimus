@@ -274,6 +274,28 @@ func TestBuildFooterToolKernelGetsInitrdName(t *testing.T) {
 	}
 }
 
+func TestWinPEToolBootsWithNamedWimbootAssets(t *testing.T) {
+	mb := testMenuBuilder(nil)
+	const base = "http://10.0.0.1:8080/tools/hirens"
+	mb.enabledTools = []tools.EnabledTool{{
+		Name: "hirens", DisplayName: "Hiren's BootCD PE (x64)", BootMethod: tools.BootMethodWimboot,
+		KernelURL: base + "/sources/boot.wim", BCDURL: base + "/boot/bcd", BootSDIURL: base + "/boot/boot.sdi",
+	}}
+	menu := mb.buildFooter()
+	for _, line := range []string{
+		"item tool-hirens Hiren's BootCD PE (x64)",
+		"kernel http://10.0.0.1:8080/wimboot || goto failed",
+		"initrd --name BCD " + base + "/boot/bcd BCD || goto failed",
+		"initrd --name boot.sdi " + base + "/boot/boot.sdi boot.sdi || goto failed",
+		"initrd --name boot.wim " + base + "/sources/boot.wim boot.wim || goto failed",
+		"boot || goto failed",
+	} {
+		if !strings.Contains(menu, line+"\n") {
+			t.Errorf("menu missing %q", line)
+		}
+	}
+}
+
 func TestSuperGrub2ToolChainsOnX64UEFI(t *testing.T) {
 	store := storagetest.New(t)
 	manager := tools.NewManager(store, t.TempDir())

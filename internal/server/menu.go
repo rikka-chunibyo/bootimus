@@ -684,6 +684,13 @@ func (mb *MenuBuilder) buildFooter() string {
 		sb.WriteString(mb.bootEvent("tool", url.QueryEscape(t.Name)))
 
 		switch t.BootMethod {
+		case tools.BootMethodWimboot:
+			sb.WriteString("imgfree\n")
+			sb.WriteString(fmt.Sprintf("kernel http://%s:%d/wimboot || goto failed\n", mb.serverAddr, mb.httpPort))
+			sb.WriteString(fmt.Sprintf("initrd --name BCD %s BCD || goto failed\n", t.BCDURL))
+			sb.WriteString(fmt.Sprintf("initrd --name boot.sdi %s boot.sdi || goto failed\n", t.BootSDIURL))
+			sb.WriteString(fmt.Sprintf("initrd --name boot.wim %s boot.wim || goto failed\n", t.KernelURL))
+			sb.WriteString("boot || goto failed\n\n")
 		case tools.BootMethodChainEFIx64:
 			sb.WriteString(fmt.Sprintf("iseq ${platform} efi && iseq ${buildarch} x86_64 || goto tool-%s-unsupported\n", t.Name))
 			sb.WriteString(fmt.Sprintf("chain %s || goto failed\ngoto tools\n", t.KernelURL))

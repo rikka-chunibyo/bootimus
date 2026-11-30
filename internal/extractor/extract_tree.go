@@ -31,6 +31,33 @@ func ExtractTree(isoPath, destDir string) error {
 	return nil
 }
 
+// ExtractISOFiles copies named ISO9660 entries without unpacking the full image.
+func ExtractISOFiles(isoPath, destDir string, paths ...string) error {
+	f, err := os.Open(isoPath)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	img, err := iso9660.OpenImage(f)
+	if err != nil {
+		return err
+	}
+	ext := &Extractor{}
+	for _, name := range paths {
+		if !fs.ValidPath(name) || name == "." || strings.Contains(name, "\\") {
+			return fmt.Errorf("invalid ISO file path %q", name)
+		}
+		dest := filepath.Join(destDir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(dest), 0755); err != nil {
+			return err
+		}
+		if err := ext.extractNamedFile(img, name, dest); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func extractWithBsdtar(isoPath, destDir string, progress *ProgressReporter) error {
 	bsdtarPath, err := exec.LookPath("bsdtar")
 	if err != nil {

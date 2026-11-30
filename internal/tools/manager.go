@@ -2,7 +2,9 @@ package tools
 
 import (
 	"archive/zip"
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,6 +29,12 @@ const RemoteToolsURL = "https://raw.githubusercontent.com/garybowers/bootimus/ma
 
 const BootMethodChainEFIx64 = "chain-efi-x64"
 
+const (
+	BootMethodWimboot = "wimboot"
+	WinPEBCDPath      = "boot/bcd"
+	WinPEBootSDIPath  = "boot/boot.sdi"
+)
+
 type ToolDefinition struct {
 	Name            string `json:"name"`
 	DisplayName     string `json:"display_name"`
@@ -40,6 +48,8 @@ type ToolDefinition struct {
 	ArchiveType     string `json:"archive_type,omitempty"`
 	DownloadURLBIOS string `json:"download_url_bios,omitempty"`
 	KernelPathBIOS  string `json:"kernel_path_bios,omitempty"`
+	SHA256          string `json:"sha256,omitempty"`
+	RetainISO       bool   `json:"retain_iso,omitempty"`
 }
 
 type toolsManifest struct {
@@ -240,6 +250,18 @@ func (m *Manager) IsDownloaded(name string) bool {
 	if def := GetDefinition(name); def != nil {
 		kernelPath = def.KernelPath
 		initrdPath = def.InitrdPath
+		if def.BootMethod == BootMethodWimboot {
+			for _, path := range []string{WinPEBCDPath, WinPEBootSDIPath} {
+				if _, err := os.Stat(filepath.Join(m.ToolDir(name), path)); err != nil {
+					return false
+				}
+			}
+		}
+		if def.RetainISO {
+			if _, err := os.Stat(filepath.Join(m.ToolDir(name), name+".iso")); err != nil {
+				return false
+			}
+		}
 	} else if tool, err := m.store.GetBootTool(name); err == nil && tool.Custom {
 		kernelPath = tool.KernelPath
 		initrdPath = tool.InitrdPath
@@ -282,6 +304,8 @@ func (m *Manager) download(name string, progressCh chan<- string) error {
 
 	var displayName, downloadURL, kernelPath, archiveType string
 	var downloadURLBIOS, kernelPathBIOS string
+	var initrdPath, expectedSHA256 string
+	var retainISO, winPE bool
 
 	if def := GetDefinition(name); def != nil {
 		displayName = def.DisplayName
@@ -293,6 +317,10 @@ func (m *Manager) download(name string, progressCh chan<- string) error {
 		archiveType = def.ArchiveType
 		downloadURLBIOS = def.DownloadURLBIOS
 		kernelPathBIOS = def.KernelPathBIOS
+		initrdPath = def.InitrdPath
+		expectedSHA256 = def.SHA256
+		retainISO = def.RetainISO
+		winPE = def.BootMethod == BootMethodWimboot
 	} else if tool.Custom {
 		displayName = tool.DisplayName
 		downloadURL = tool.DownloadURL
@@ -315,12 +343,19 @@ func (m *Manager) download(name string, progressCh chan<- string) error {
 
 	log.Printf("Tools: Downloading %s from %s", displayName, downloadURL)
 
-	tmpFile, err := os.CreateTemp("", "bootimus-tool-*.zip")
+	tempDir := ""
+	if retainISO {
+		// The Tools directory and retained ISO must share a filesystem for
+		// publication without a second copy of the download.
+		tempDir = m.dataDir
+	}
+	tmpFile, err := os.CreateTemp(tempDir, "bootimus-tool-*.partial")
 	if err != nil {
 		return fmt.Errorf("failed to create temp file: %w", err)
 	}
 	tmpPath := tmpFile.Name()
 	defer os.Remove(tmpPath)
+	defer tmpFile.Close()
 
 	req, err := http.NewRequest("GET", downloadURL, nil)
 	if err != nil {
@@ -346,13 +381,17 @@ func (m *Manager) download(name string, progressCh chan<- string) error {
 	}
 
 	totalSize := resp.ContentLength
-	prog := &DownloadProgress{Status: "downloading", Total: totalSize}
-	m.setProgress(name, prog)
+	m.setProgress(name, &DownloadProgress{Status: "downloading", Total: totalSize})
 
+	var target io.Writer = tmpFile
+	digest := sha256.New()
+	if expectedSHA256 != "" {
+		target = io.MultiWriter(tmpFile, digest)
+	}
 	pw := &progressWriter{
-		writer: tmpFile,
+		writer: target,
 		onProgress: func(n int64) {
-			prog.Downloaded = n
+			prog := &DownloadProgress{Status: "downloading", Total: totalSize, Downloaded: n}
 			if totalSize > 0 {
 				prog.Percent = float64(n) / float64(totalSize) * 100
 			}
@@ -361,10 +400,16 @@ func (m *Manager) download(name string, progressCh chan<- string) error {
 	}
 
 	written, err := io.Copy(pw, resp.Body)
-	tmpFile.Close()
+	closeErr := tmpFile.Close()
 	if err != nil {
 		m.setProgress(name, &DownloadProgress{Status: "error", Error: err.Error()})
 		return fmt.Errorf("download write failed: %w", err)
+	}
+	if closeErr != nil {
+		return fmt.Errorf("close downloaded tool: %w", closeErr)
+	}
+	if expectedSHA256 != "" && !strings.EqualFold(hex.EncodeToString(digest.Sum(nil)), expectedSHA256) {
+		return fmt.Errorf("SHA-256 mismatch for %s", displayName)
 	}
 
 	log.Printf("Tools: Downloaded %s (%d bytes)", displayName, written)
@@ -395,11 +440,20 @@ func (m *Manager) download(name string, progressCh chan<- string) error {
 			return fmt.Errorf("failed to copy binary: %w", err)
 		}
 	case "iso":
-		if err := extractor.ExtractTree(tmpPath, toolDir); err != nil {
-			m.setProgress(name, &DownloadProgress{Status: "error", Error: err.Error()})
-			return fmt.Errorf("iso extraction failed: %w", err)
+		if winPE {
+			if err := installToolISO(tmpPath, toolDir, "", kernelPath, WinPEBCDPath, WinPEBootSDIPath); err != nil {
+				return fmt.Errorf("install WinPE boot files: %w", err)
+			}
+		} else if retainISO {
+			if err := installToolISO(tmpPath, toolDir, name+".iso", kernelPath, initrdPath); err != nil {
+				return fmt.Errorf("install ISO boot files: %w", err)
+			}
+		} else {
+			if err := extractor.ExtractTree(tmpPath, toolDir); err != nil {
+				return fmt.Errorf("iso extraction failed: %w", err)
+			}
+			os.Remove(filepath.Join(toolDir, name+".iso"))
 		}
-		os.Remove(filepath.Join(toolDir, name+".iso"))
 	default:
 		m.setProgress(name, &DownloadProgress{Status: "error", Error: "unknown archive type: " + archiveType})
 		return fmt.Errorf("unknown archive type: %s", archiveType)
@@ -433,6 +487,30 @@ func (m *Manager) download(name string, progressCh chan<- string) error {
 	log.Printf("Tools: %s ready at %s", displayName, toolDir)
 	m.setProgress(name, &DownloadProgress{Status: "done", Percent: 100, Downloaded: written, Total: totalSize})
 
+	return nil
+}
+
+func installToolISO(source, toolDir, isoName string, bootFiles ...string) error {
+	stage, err := os.MkdirTemp(filepath.Dir(source), "bootimus-tool-iso-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(stage)
+	if err := extractor.ExtractISOFiles(source, stage, bootFiles...); err != nil {
+		return err
+	}
+	for _, path := range bootFiles {
+		dest := filepath.Join(toolDir, path)
+		if err := os.MkdirAll(filepath.Dir(dest), 0755); err != nil {
+			return err
+		}
+		if err := os.Rename(filepath.Join(stage, path), dest); err != nil {
+			return err
+		}
+	}
+	if isoName != "" {
+		return os.Rename(source, filepath.Join(toolDir, isoName))
+	}
 	return nil
 }
 
@@ -492,6 +570,9 @@ func (m *Manager) GetEnabledTools(serverURL string) []EnabledTool {
 		var kp, ip, bp, bm, kpBIOS string
 
 		if def := GetDefinition(tool.Name); def != nil {
+			if def.BootMethod == BootMethodWimboot && !m.IsDownloaded(tool.Name) {
+				continue
+			}
 			kp = def.KernelPath
 			ip = def.InitrdPath
 			bp = def.BootParams
@@ -522,6 +603,10 @@ func (m *Manager) GetEnabledTools(serverURL string) []EnabledTool {
 			BootParams:  params,
 			BootMethod:  bm,
 		}
+		if bm == BootMethodWimboot {
+			et.BCDURL = fmt.Sprintf("%s/tools/%s/%s", serverURL, tool.Name, WinPEBCDPath)
+			et.BootSDIURL = fmt.Sprintf("%s/tools/%s/%s", serverURL, tool.Name, WinPEBootSDIPath)
+		}
 		if ip != "" {
 			et.InitrdURL = fmt.Sprintf("%s/tools/%s/%s", serverURL, tool.Name, ip)
 		}
@@ -539,6 +624,8 @@ type EnabledTool struct {
 	KernelURL     string
 	KernelURLBIOS string
 	InitrdURL     string
+	BCDURL        string
+	BootSDIURL    string
 	BootParams    string
 	BootMethod    string
 }
