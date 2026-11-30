@@ -1827,6 +1827,7 @@ func (s *Server) setupAdminInterface(mux *http.ServeMux) {
 	mux.HandleFunc("/api/images/verify", adminWrap(adminHandler.VerifyImage))
 	mux.HandleFunc("/api/downloads", readWrap(adminHandler.ListDownloads))
 	mux.HandleFunc("/api/downloads/progress", readWrap(adminHandler.GetDownloadProgress))
+	mux.HandleFunc("/api/downloads/failed", adminWrap(adminHandler.ClearFailedDownloads))
 
 	mux.HandleFunc("/api/images/netboot/download", adminWrap(adminHandler.DownloadNetboot))
 

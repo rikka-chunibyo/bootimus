@@ -3353,6 +3353,16 @@ func (dm *DownloadManager) GetAll() []*DownloadProgress {
 	return result
 }
 
+func (dm *DownloadManager) ClearFailed() {
+	dm.mu.Lock()
+	defer dm.mu.Unlock()
+	for filename, progress := range dm.downloads {
+		if progress.Status == "error" {
+			delete(dm.downloads, filename)
+		}
+	}
+}
+
 func formatBytes(bytes int64) string {
 	const unit = 1024
 	if bytes < unit {
@@ -3649,6 +3659,15 @@ func (h *Handler) GetDownloadProgress(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) ListDownloads(w http.ResponseWriter, r *http.Request) {
 	downloads := downloadMgr.GetAll()
 	h.sendJSON(w, http.StatusOK, Response{Success: true, Data: downloads})
+}
+
+func (h *Handler) ClearFailedDownloads(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodDelete {
+		h.sendJSON(w, http.StatusMethodNotAllowed, Response{Success: false, Error: "Method not allowed"})
+		return
+	}
+	downloadMgr.ClearFailed()
+	h.sendJSON(w, http.StatusOK, Response{Success: true})
 }
 
 func (h *Handler) VerifyImage(w http.ResponseWriter, r *http.Request) {

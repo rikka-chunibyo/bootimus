@@ -154,3 +154,26 @@ func TestDownloadWithoutChecksumIsUnverified(t *testing.T) {
 		t.Fatalf("progress = %+v", p)
 	}
 }
+
+func TestClearFailedDownloadsKeepsActiveAndCompleted(t *testing.T) {
+	manager := &DownloadManager{downloads: make(map[string]*DownloadProgress)}
+	for _, filename := range []string{"failed.iso", "completed.iso", "retry.iso", "active.iso"} {
+		manager.TryBegin("https://example.test/"+filename, filename)
+	}
+	manager.Error("failed.iso", "HTTP 404")
+	manager.Error("retry.iso", "HTTP 404")
+	manager.TryBegin("https://example.test/retry.iso", "retry.iso")
+	manager.Complete("completed.iso")
+
+	manager.ClearFailed()
+	if got := manager.Get("failed.iso"); got != nil {
+		t.Fatalf("failed download still present: %+v", got)
+	}
+	for filename, status := range map[string]string{
+		"completed.iso": "completed", "retry.iso": "downloading", "active.iso": "downloading",
+	} {
+		if got := manager.Get(filename); got == nil || got.Status != status {
+			t.Errorf("%s: got %+v, want status %s", filename, got, status)
+		}
+	}
+}

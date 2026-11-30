@@ -5614,6 +5614,28 @@ function downloadJobLabel(job) {
     return `${(job.percentage || 0).toFixed(1)}% · ${job.speed || '0 B/s'}`;
 }
 
+async function clearFailedDownloads() {
+    const button = document.getElementById('clear-failed-downloads');
+    button.disabled = true;
+    const failed = [...imageDownloads].filter(([, job]) => job.status === 'error');
+    try {
+        const res = await authFetch(`${API_BASE}/downloads/failed`, { method: 'DELETE' });
+        const payload = await res.json();
+        if (!payload.success) throw new Error(payload.error || 'Failed to clear downloads');
+        imageJobsRevision++;
+        for (const [filename, job] of failed) {
+            const current = imageDownloads.get(filename);
+            if (current?.status === 'error' && current.start_time === job.start_time) imageDownloads.delete(filename);
+        }
+        renderDownloadProgress();
+        pollImageJobs();
+    } catch (err) {
+        showAlert(err.message, 'error');
+    } finally {
+        button.disabled = false;
+    }
+}
+
 function renderDownloadProgress() {
     const jobs = [...imageDownloads.values()].sort((a, b) => a.filename.localeCompare(b.filename));
     const count = jobs.filter(job => job.status === 'downloading').length;
@@ -5622,6 +5644,7 @@ function renderDownloadProgress() {
     const title = count ? `Downloads (${count} active)` : 'Downloads';
     if (panel.hidden && count) panel.open = true;
     panel.hidden = !jobs.length;
+    document.getElementById('clear-failed-downloads').hidden = !jobs.some(job => job.status === 'error');
     if (summary.textContent !== title) summary.textContent = title;
 
     for (const id of ['image-downloads-list', 'download-modal-list']) {

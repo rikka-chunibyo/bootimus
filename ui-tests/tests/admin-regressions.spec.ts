@@ -116,6 +116,13 @@ test('concurrent ISO downloads retain independent progress across closing and re
   await page.route('**/api/images/jobs', route => route.fulfill({
     json: { success: true, data: { operations: {}, downloads: [...downloads.values()] } },
   }));
+  await page.route('**/api/downloads/failed', route => {
+    expect(route.request().method()).toBe('DELETE');
+    for (const [filename, job] of downloads) {
+      if (job.status === 'error') downloads.delete(filename);
+    }
+    return route.fulfill({ json: { success: true } });
+  });
   await loginAsAdmin(page);
   await openTab(page, 'images');
   const modal = page.locator('#download-modal');
@@ -141,6 +148,18 @@ test('concurrent ISO downloads retain independent progress across closing and re
   downloads.get('second.iso')!.percentage = 52;
   await expect(first).toContainText('Downloaded');
   await expect(second).toContainText('52.0%');
+
+  downloads.set('failed.iso', { filename: 'failed.iso', url: 'https://example.test/failed.iso', status: 'error', percentage: 0, total_bytes: 0 });
+  await expect(panel).toContainText('failed.iso');
+  await panel.getByRole('button', { name: 'Clear Failed Downloads' }).click();
+  await expect(panel).not.toContainText('failed.iso');
+  await expect(first).toContainText('Downloaded');
+  await expect(second).toContainText('52.0%');
+  await page.reload();
+  await openTab(page, 'images');
+  await expect(first).toBeVisible();
+  await expect(panel).not.toContainText('failed.iso');
+  await expect(panel.getByRole('button', { name: 'Clear Failed Downloads' })).toBeHidden();
 });
 
 test('a rejected session still returns to the login screen', async ({ page }) => {
@@ -185,13 +204,19 @@ test('Proxmox VE and Backup Server images show the bundled logo', async ({ page 
   await expect.poll(() => modalLogo.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
 });
 
-test('Get Images offers official Debian, Kali and Proxmox downloads', async ({ page }) => {
+test('Get Images offers official Debian, Fedora, Kali and Proxmox downloads', async ({ page }) => {
   await loginAsAdmin(page);
   await openTab(page, 'images');
   await page.getByRole('button', { name: 'Get Images', exact: true }).click();
   const catalogue = page.locator('#get-images-list');
   await expect(catalogue.locator('#get-iso-url-debian-1')).toHaveValue(
     'https://cdimage.debian.org/debian-cd/13.8.0/amd64/iso-cd/debian-13.8.0-amd64-netinst.iso',
+  );
+  await expect(catalogue.locator('#get-iso-url-fedora-0')).toHaveValue(
+    'https://download.fedoraproject.org/pub/fedora/linux/releases/45/Workstation/x86_64/iso/Fedora-Workstation-Live-45-1.4.x86_64.iso',
+  );
+  await expect(catalogue.locator('#get-iso-url-fedora-1')).toHaveValue(
+    'https://download.fedoraproject.org/pub/fedora/linux/releases/45/Server/x86_64/iso/Fedora-Server-dvd-x86_64-45-1.4.iso',
   );
   await expect(catalogue.locator('#get-iso-url-kali-0')).toHaveValue(
     'https://cdimage.kali.org/kali-2026.3/kali-linux-2026.3-installer-amd64.iso',

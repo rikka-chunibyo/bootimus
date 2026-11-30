@@ -152,6 +152,7 @@ var APISections = []APISection{
 		{Method: "GET", Path: "/api/isos", Summary: "List ISO files on disk.", Public: true},
 		{Method: "GET", Path: "/api/downloads", Summary: "List active downloads.", ReadOnly: true},
 		{Method: "GET", Path: "/api/downloads/progress", Summary: "Download progress.", Params: []APIParam{qFilename("ISO filename")}, ReadOnly: true},
+		{Method: "DELETE", Path: "/api/downloads/failed", Summary: "Dismiss failed download records."},
 	}},
 	{Tag: "Disk Images", Description: "Clonezilla disk capture and deploy.", Endpoints: []APIEndpoint{
 		{Method: "GET", Path: "/api/disk-images", Summary: "Disk imaging readiness and the list of captured disk images.", ReadOnly: true},

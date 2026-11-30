@@ -263,12 +263,12 @@
       "boot_method": "kernel",
       "mirrors": [
         {"region": "Global (Auto-redirect)", "base": "https://download.fedoraproject.org/pub/fedora/linux/releases"},
-        {"region": "UK (Mythic Beasts)", "base": "https://mirrors.mythic-beasts.com/fedora-pub/fedora/linux/releases"},
+        {"region": "Global (Fedora direct)", "base": "https://dl.fedoraproject.org/pub/fedora/linux/releases"},
         {"region": "DE (FAU)", "base": "https://ftp.fau.de/fedora/linux/releases"}
       ],
       "releases": [
-        {"label": "44 Workstation (x86_64)", "path": "/44/Workstation/x86_64/iso/Fedora-Workstation-Live-x86_64-44-1.7.iso"},
-        {"label": "44 Server DVD (x86_64)", "path": "/44/Server/x86_64/iso/Fedora-Server-dvd-x86_64-44-1.7.iso"}
+        {"label": "45 Workstation (x86_64)", "path": "/45/Workstation/x86_64/iso/Fedora-Workstation-Live-45-1.4.x86_64.iso", "sha256": "68338c6bfe4f0d64151f2e47efe9f44a8855ad05b460e56b844fb3fa2c9a3beb"},
+        {"label": "45 Server DVD (x86_64)", "path": "/45/Server/x86_64/iso/Fedora-Server-dvd-x86_64-45-1.4.iso", "sha256": "fcc0f623708ddbd7656df152510ba018bad618bfc99879e73809255fb11a48ff"}
       ]
     },
     {

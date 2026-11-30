@@ -465,6 +465,8 @@ tr.row-upload-error:hover { background: rgba(239, 68, 68, 0.10); }
     border-bottom: 1px solid var(--border);
 }
 .image-downloads-panel summary { cursor: pointer; }
+#clear-failed-downloads { margin: 8px 0 0; }
+#clear-failed-downloads[hidden] { display: none; }
 .image-downloads-list { max-height: 180px; overflow: auto; font-size: 13px; }
 .image-download-row { padding: 8px 0; overflow-wrap: anywhere; }
 .image-download-row + .image-download-row { border-top: 1px solid var(--border); }
