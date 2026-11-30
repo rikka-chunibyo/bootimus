@@ -110,6 +110,35 @@ test('a rejected session still returns to the login screen', async ({ page }) =>
   expect(await page.evaluate(() => localStorage.getItem('bootimus_token'))).toBeNull();
 });
 
+test('Proxmox VE and Backup Server images show the bundled logo', async ({ page }) => {
+  const images = [
+    { name: 'Proxmox VE', filename: 'proxmox-ve_9.2-1.iso' },
+    { name: 'Proxmox Backup Server', filename: 'proxmox-backup-server_4.2-1.iso' },
+  ];
+  await page.route(/\/api\/images$/, route => route.fulfill({
+    json: {
+      success: true,
+      data: images.map(image => ({ ...image, distro: 'proxmox', boot_method: 'kernel', extracted: true })),
+    },
+  }));
+  await loginAsAdmin(page);
+  await openTab(page, 'images');
+
+  const table = page.locator('#images-table');
+  const logos = table.getByRole('img', { name: 'proxmox', exact: true });
+  await expect(logos).toHaveCount(images.length);
+  for (const logo of await logos.all()) {
+    await expect(logo).toHaveAttribute('src', '/distros/proxmox.svg');
+    await expect.poll(() => logo.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+  }
+
+  await table.getByRole('cell', { name: images[0].name, exact: true }).click();
+  const modalLogo = page.locator('#image-props-logo');
+  await expect(modalLogo).toBeVisible();
+  await expect(modalLogo).toHaveAttribute('src', '/distros/proxmox.svg');
+  await expect.poll(() => modalLogo.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+});
+
 test('Get Images offers official Debian, Kali and Proxmox downloads', async ({ page }) => {
   await loginAsAdmin(page);
   await openTab(page, 'images');
