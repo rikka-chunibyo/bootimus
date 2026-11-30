@@ -231,7 +231,7 @@ func detectDistroFromFilename(filename string) string {
 	lower := strings.ToLower(filename)
 	patterns := map[string]string{
 		"ubuntu": "ubuntu", "debian": "debian", "mint": "mint", "popos": "popos",
-		"pop-os": "popos", "elementary": "elementary", "zorin": "zorin", "rescuezilla": "rescuezilla",
+		"pop-os": "popos", "elementary": "elementary", "zorin": "zorin",
 		"arch": "arch", "cachyos": "arch", "endeavouros": "arch", "manjaro": "manjaro",
 		"fedora": "fedora", "centos": "centos", "rocky": "fedora", "alma": "fedora",
 		"nixos": "nixos", "opensuse": "opensuse", "alpine": "alpine", "gentoo": "gentoo",

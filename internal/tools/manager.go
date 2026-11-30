@@ -344,12 +344,12 @@ func (m *Manager) download(name string, progressCh chan<- string) error {
 	log.Printf("Tools: Downloading %s from %s", displayName, downloadURL)
 
 	tempDir := ""
-	if retainISO {
-		// The Tools directory and retained ISO must share a filesystem for
-		// publication without a second copy of the download.
-		tempDir = m.dataDir
+	if retainISO || winPE {
+		// Stage both the download and extracted boot files on the destination
+		// filesystem so publication still works when /tmp is a separate mount.
+		tempDir = toolDir
 	}
-	tmpFile, err := os.CreateTemp(tempDir, "bootimus-tool-*.partial")
+	tmpFile, err := os.CreateTemp(tempDir, ".bootimus-tool-*.partial")
 	if err != nil {
 		return fmt.Errorf("failed to create temp file: %w", err)
 	}
@@ -491,7 +491,7 @@ func (m *Manager) download(name string, progressCh chan<- string) error {
 }
 
 func installToolISO(source, toolDir, isoName string, bootFiles ...string) error {
-	stage, err := os.MkdirTemp(filepath.Dir(source), "bootimus-tool-iso-")
+	stage, err := os.MkdirTemp(toolDir, ".bootimus-tool-iso-")
 	if err != nil {
 		return err
 	}

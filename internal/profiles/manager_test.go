@@ -2,10 +2,41 @@ package profiles
 
 import (
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"bootimus/internal/models"
+	"bootimus/internal/storage/storagetest"
+
+	"gorm.io/gorm"
 )
+
+func TestSeedProfilesRetiresOnlyBuiltInRescuezilla(t *testing.T) {
+	for _, custom := range []bool{false, true} {
+		name := "built-in"
+		if custom {
+			name = "custom"
+		}
+		t.Run(name, func(t *testing.T) {
+			store := storagetest.New(t)
+			profile := &models.DistroProfile{ProfileID: "rescuezilla", DisplayName: "Rescuezilla", Custom: custom}
+			if err := store.SaveDistroProfile(profile); err != nil {
+				t.Fatal(err)
+			}
+			if err := NewManager(store).SeedProfiles(); err != nil {
+				t.Fatal(err)
+			}
+			got, err := store.GetDistroProfile("rescuezilla")
+			if custom {
+				if err != nil || !got.Custom {
+					t.Fatalf("custom profile was removed or changed: %v, %v", got, err)
+				}
+			} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+				t.Fatalf("retired built-in profile is still present: %v, %v", got, err)
+			}
+		})
+	}
+}
 
 func TestMatchProfile_RealISOFilenames(t *testing.T) {
 	profiles := loadEmbeddedForTest(t)
@@ -32,7 +63,6 @@ func TestMatchProfile_RealISOFilenames(t *testing.T) {
 		{"alpine-standard-3.20.3-x86_64.iso", "alpine"},
 		{"kali-linux-2024.3-installer-amd64.iso", "kali"},
 		{"systemrescue-11.00-amd64.iso", "systemrescue"},
-		{"rescuezilla-2.6.2-64bit.resolute.iso", "rescuezilla"},
 		{"Win11_24H2_English_x64.iso", "windows"},
 	}
 

@@ -59,6 +59,7 @@ func TestHirensToolInstallsWinPEBootFiles(t *testing.T) {
 	checksum := definition.SHA256
 	definition.SHA256 = fmt.Sprintf("%x", sha256.Sum256(image.Bytes()))
 	t.Cleanup(func() { definition.SHA256 = checksum })
+	t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "unavailable"))
 	if err := manager.Download(tool.Name, nil); err != nil {
 		t.Fatal(err)
 	}

@@ -34,7 +34,6 @@ func detectDistroNameUnified(reader FileSystemReader, isoPath string) string {
 		"linuxmint":       "mint",
 		"elementary":      "elementary",
 		"zorin":           "zorin",
-		"rescuezilla":     "rescuezilla",
 		"ubuntu":          "ubuntu",
 		"debian":          "debian",
 		"arch":            "arch",

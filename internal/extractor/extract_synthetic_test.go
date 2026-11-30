@@ -154,7 +154,7 @@ func TestExtractRescuezillaCasperLayout(t *testing.T) {
 		"/casper/initrd.lz":           "rescue-initrd",
 		"/casper/filesystem.squashfs": "rescue-filesystem",
 	})
-	if files.Distro != "rescuezilla" || files.NetbootRequired {
+	if files.Distro != "ubuntu" || files.NetbootRequired {
 		t.Fatalf("unexpected extraction: %+v", files)
 	}
 	if got := readFileString(t, files.Initrd); got != "rescue-initrd" {

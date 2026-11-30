@@ -580,23 +580,6 @@
       "boot_method": "kernel"
     },
     {
-      "id": "rescuezilla",
-      "display_name": "Rescuezilla",
-      "family": "debian",
-      "filename_patterns": ["rescuezilla"],
-      "kernel_paths": ["/casper/vmlinuz"],
-      "initrd_paths": ["/casper/initrd.lz"],
-      "squashfs_paths": ["/casper/filesystem.squashfs"],
-      "default_boot_params": "boot=casper initrd=initrd ip=dhcp iso-url={{BASE_URL}}/isos/{{FILENAME}} fsck.mode=skip noprompt",
-      "boot_method": "kernel",
-      "mirrors": [
-        {"region": "Global (Official GitHub release)", "base": "https://github.com/rescuezilla/rescuezilla/releases/download"}
-      ],
-      "releases": [
-        {"label": "2.6.2 Resolute (amd64)", "path": "/2.6.2/rescuezilla-2.6.2-64bit.resolute.iso", "sha256": "20dfdad31d3da56b8dd3978159721f19071916f65e123003a850fdecec85ae3f"}
-      ]
-    },
-    {
       "id": "systemrescue",
       "display_name": "SystemRescue",
       "family": "arch",

@@ -3,6 +3,7 @@ package profiles
 import (
 	"embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -12,6 +13,8 @@ import (
 
 	"bootimus/internal/models"
 	"bootimus/internal/storage"
+
+	"gorm.io/gorm"
 )
 
 //go:embed distro-profiles.json
@@ -58,6 +61,18 @@ func (m *Manager) SeedProfiles() error {
 	var pf ProfileFile
 	if err := json.Unmarshal(data, &pf); err != nil {
 		return fmt.Errorf("failed to parse embedded profiles: %w", err)
+	}
+
+	// Rescuezilla moved to Tools. Keep custom profiles and existing ISO records.
+	rescuezilla, err := m.store.GetDistroProfile("rescuezilla")
+	switch {
+	case errors.Is(err, gorm.ErrRecordNotFound):
+	case err != nil:
+		return fmt.Errorf("check retired Rescuezilla profile: %w", err)
+	case !rescuezilla.Custom:
+		if err := m.store.DeleteDistroProfile(rescuezilla.ProfileID); err != nil {
+			return fmt.Errorf("remove retired Rescuezilla profile: %w", err)
+		}
 	}
 
 	count := 0

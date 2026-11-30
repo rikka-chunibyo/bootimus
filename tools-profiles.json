@@ -59,6 +59,19 @@
       "archive_type": "bin"
     },
     {
+      "name": "rescuezilla",
+      "display_name": "Rescuezilla",
+      "description": "Graphical disk imaging and restore compatible with Clonezilla. The live ISO is loaded into client memory.",
+      "version": "2.6.2",
+      "download_url": "https://github.com/rescuezilla/rescuezilla/releases/download/2.6.2/rescuezilla-2.6.2-64bit.resolute.iso",
+      "sha256": "20dfdad31d3da56b8dd3978159721f19071916f65e123003a850fdecec85ae3f",
+      "kernel_path": "casper/vmlinuz",
+      "initrd_path": "casper/initrd.lz",
+      "boot_params": "boot=casper ip=dhcp iso-url={{HTTP_URL}}/tools/rescuezilla/rescuezilla.iso fsck.mode=skip noprompt",
+      "archive_type": "iso",
+      "retain_iso": true
+    },
+    {
       "name": "supergrub2",
       "display_name": "Super Grub2 Disk (x86-64 UEFI)",
       "description": "Find and start an installed OS on a recovered drive. Requires x86-64 UEFI.",
