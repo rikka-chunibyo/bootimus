@@ -136,6 +136,10 @@ var APISections = []APISection{
 		{Method: "GET", Path: "/api/images/extract-progress", Summary: "Extraction progress.", Params: []APIParam{qFilename("ISO filename")}, ReadOnly: true},
 		{Method: "GET", Path: "/api/images/jobs", Summary: "Download and image operation progress.", ReadOnly: true},
 		{Method: "POST", Path: "/api/images/recommended-settings", Summary: "Apply the recommended settings and prepare an image for boot.", Params: []APIParam{qFilename("ISO filename")}},
+		{Method: "GET", Path: "/api/images/boot-readiness", Summary: "Check an image’s saved boot settings against client architecture and RAM.", Params: []APIParam{
+			qFilename("ISO filename"), {Name: "mac", In: "query", Description: "Use this client's latest inventory"},
+			{Name: "arch", In: "query", Description: "Override client architecture"}, {Name: "ram_gib", In: "query", Description: "Override client RAM in GiB"},
+		}, ReadOnly: true},
 		{Method: "POST", Path: "/api/images/redetect", Summary: "Re-run distribution detection and boot parameter resolution.", Params: []APIParam{qFilename("ISO filename")}},
 		{Method: "GET", Path: "/api/images/boot-candidates", Summary: "Kernel and initrd files found in the extracted ISO.", Params: []APIParam{qFilename("ISO filename")}, ReadOnly: true},
 		{Method: "GET", Path: "/api/images/files", Summary: "List the extracted files of an image.", Params: []APIParam{qFilename("ISO filename")}, ReadOnly: true},

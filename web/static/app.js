@@ -6403,6 +6403,9 @@ async function showImagePropertiesModal(filename, opts) {
     }
 
     document.getElementById('image-props-name').textContent = img.name;
+    const readiness = document.getElementById('image-boot-readiness');
+    if (!opts.preserveTab || document.getElementById('image-props-filename').value !== img.filename) readiness.hidden = true;
+    document.getElementById('image-readiness-result').replaceChildren();
     document.getElementById('image-props-filename').value = img.filename;
     const logoEl = document.getElementById('image-props-logo');
     logoEl.src = distroLogoSrc(img.distro);
@@ -6699,6 +6702,53 @@ async function unpatchSmbFromProperties() {
     } finally {
         btn.disabled = false;
         btn.textContent = t('props.action.unpatch_smb');
+    }
+}
+
+function showImageBootReadiness() {
+    const panel = document.getElementById('image-boot-readiness');
+    const select = document.getElementById('image-readiness-client');
+    const selected = select.value;
+    select.replaceChildren(new Option('No client selected', ''));
+    for (const client of clients) {
+        select.add(new Option(client.name ? `${client.name} (${client.mac_address})` : client.mac_address, client.mac_address));
+    }
+    if ([...select.options].some(option => option.value === selected)) select.value = selected;
+    panel.hidden = false;
+    select.focus();
+    checkImageBootReadiness();
+}
+
+async function checkImageBootReadiness() {
+    const filename = document.getElementById('image-props-filename').value;
+    const ram = document.getElementById('image-readiness-ram');
+    if (!ram.reportValidity()) return;
+    const button = document.getElementById('image-readiness-run');
+    const result = document.getElementById('image-readiness-result');
+    const query = new URLSearchParams({
+        filename, ram_gib: ram.value,
+        mac: document.getElementById('image-readiness-client').value,
+        arch: document.getElementById('image-readiness-arch').value,
+    });
+    button.disabled = true;
+    result.textContent = 'Checking boot readiness…';
+    try {
+        const response = await authFetch(`${API_BASE}/images/boot-readiness?${query}`);
+        const body = await response.json();
+        if (!body.success) throw new Error(body.error || 'Could not check boot readiness');
+        if (document.getElementById('image-props-filename').value !== filename) return;
+        result.replaceChildren(...body.data.map(check => {
+            const row = document.createElement('p');
+            row.classList.toggle('boot-readiness-warning', check.level === 'warning');
+            const label = document.createElement('strong');
+            label.textContent = check.level === 'warning' ? `${check.label} warning` : check.label;
+            row.append(label, ' — ' + check.message);
+            return row;
+        }));
+    } catch (error) {
+        if (document.getElementById('image-props-filename').value === filename) result.textContent = error.message;
+    } finally {
+        button.disabled = false;
     }
 }
 

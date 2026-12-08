@@ -472,6 +472,12 @@ tr.row-upload-error:hover { background: rgba(239, 68, 68, 0.10); }
 .image-download-row + .image-download-row { border-top: 1px solid var(--border); }
 .image-download-row .progress-bar { margin: 6px 0 0; }
 .image-download-row .progress-text { text-align: left; }
+.boot-readiness { margin-top: 20px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.boot-readiness p { margin: 6px 0 12px; color: var(--text-secondary); }
+.boot-readiness-fields { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+.boot-readiness-fields label { display: grid; gap: 4px; margin: 0; }
+.boot-readiness-result p { margin: 10px 0 0; }
+.boot-readiness-result .boot-readiness-warning { color: var(--warning-hover); }
 th {
     background: var(--bg-tertiary); color: var(--text-secondary);
     font-weight: 600; font-size: 11px; text-transform: uppercase;

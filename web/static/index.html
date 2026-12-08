@@ -2569,6 +2569,31 @@
                 </div>
             </div>
 
+            <section id="image-boot-readiness" class="boot-readiness" hidden aria-labelledby="image-boot-readiness-title">
+                <h3 id="image-boot-readiness-title">Boot Readiness</h3>
+                <p>Checks saved boot settings. Select a client to use its inventory, or enter the hardware details.</p>
+                <div class="boot-readiness-fields">
+                    <label for="image-readiness-client">Client
+                        <select id="image-readiness-client"></select>
+                    </label>
+                    <label for="image-readiness-arch">Architecture
+                        <select id="image-readiness-arch">
+                            <option value="">Use inventory if available</option>
+                            <option value="x86-64">x86-64</option>
+                            <option value="arm64">ARM64</option>
+                            <option value="armhf">ARM (32-bit)</option>
+                            <option value="i386">x86 (32-bit)</option>
+                            <option value="riscv64">RISC-V (64-bit)</option>
+                        </select>
+                    </label>
+                    <label for="image-readiness-ram">RAM (GiB)
+                        <input type="number" id="image-readiness-ram" min="1" max="2147483647" step="1" placeholder="Use inventory if available">
+                    </label>
+                    <button type="button" id="image-readiness-run" class="btn read-ok" onclick="checkImageBootReadiness()">Run Check</button>
+                </div>
+                <div id="image-readiness-result" class="boot-readiness-result" aria-live="polite"></div>
+            </section>
+
             <div id="image-props-progress" style="display: none; margin-top: 20px;">
                 <div style="display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px;">
                     <span class="progress-text" id="image-props-progress-text" style="margin: 0; font-size: 13px; color: var(--text-primary); font-weight: 500;">Starting...</span>
@@ -2581,6 +2606,7 @@
 
             <div style="margin-top: 20px; padding-top: 20px; border-top: 1px solid var(--border); display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
                 <button id="image-props-recommended-btn" class="btn" onclick="applyRecommendedFromProperties()" title="Select the recommended boot method and prepare its boot files">Apply Recommended Settings</button>
+                <button class="btn read-ok" type="button" onclick="showImageBootReadiness()">Check Boot Readiness</button>
                 <button id="image-props-extract-btn" class="btn" style="display: none;" onclick="extractFromProperties()">Extract</button>
                 <button id="image-props-patch-smb-btn" class="btn" style="display: none;" onclick="patchSmbFromProperties()" title="Rewrite boot.wim so WinPE auto-mounts the SMB share and launches setup.exe">Patch SMB</button>
                 <button id="image-props-unpatch-smb-btn" class="btn" style="display: none;" onclick="unpatchSmbFromProperties()" title="Restore the original boot.wim and remove the SMB share">Unpatch SMB</button>

@@ -41,6 +41,37 @@ test('an ISO properties request can fail without logging out a valid session', a
   expect(await page.evaluate(() => localStorage.getItem('bootimus_token'))).toBeTruthy();
 });
 
+test('boot readiness accepts manual SBC specs and shows the warnings', async ({ page }) => {
+  const filename = 'ubuntu-desktop-amd64.iso';
+  const name = 'Ubuntu Desktop';
+  await page.route(/\/api\/images$/, route => route.fulfill({
+    json: { success: true, data: [{ name, filename, distro: 'ubuntu', boot_method: 'kernel' }] },
+  }));
+  await page.route('**/api/images/boot-readiness?*', route => {
+    const params = new URL(route.request().url()).searchParams;
+    expect(params.get('filename')).toBe(filename);
+    const data = params.get('arch') === 'arm64' && params.get('ram_gib') === '2'
+      ? [
+          { label: 'Architecture', level: 'warning', message: 'Image filename indicates x86-64, but the client is ARM64.' },
+          { label: 'Memory', level: 'warning', message: 'The 6.00 GiB ISO will not fit in 2.00 GiB of client RAM.' },
+        ]
+      : [{ label: 'Memory', level: 'info', message: 'This mode loads the ISO into RAM.' }];
+    return route.fulfill({ json: { success: true, data } });
+  });
+  await loginAsAdmin(page);
+  await openTab(page, 'images');
+  await page.locator('#images-table').getByRole('cell', { name, exact: true }).click();
+  const modal = page.locator('#image-properties-modal');
+  await modal.getByRole('button', { name: 'Check Boot Readiness' }).click();
+  await expect(modal.getByText('This mode loads the ISO into RAM.', { exact: false })).toBeVisible();
+  await modal.getByRole('combobox', { name: 'Architecture', exact: true }).selectOption('arm64');
+  await modal.getByRole('spinbutton', { name: 'RAM (GiB)', exact: true }).fill('2');
+  await modal.getByRole('button', { name: 'Run Check' }).click();
+  await expect(modal.getByText('Architecture warning')).toBeVisible();
+  await expect(modal.getByText('Memory warning')).toBeVisible();
+  await expect(modal.getByText('2.00 GiB of client RAM.', { exact: false })).toBeVisible();
+});
+
 test('the image list stays scrolled during extraction and after it completes', async ({ page }) => {
   const images = Array.from({ length: 40 }, (_, i) => {
     const number = String(i).padStart(2, '0');

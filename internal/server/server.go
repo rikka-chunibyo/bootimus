@@ -1762,6 +1762,7 @@ func (s *Server) setupAdminInterface(mux *http.ServeMux) {
 	mux.HandleFunc("/api/images/extract-progress", readWrap(adminHandler.ExtractProgress))
 	mux.HandleFunc("/api/images/jobs", readWrap(adminHandler.ImageJobs))
 	mux.HandleFunc("/api/images/recommended-settings", adminWrap(adminHandler.ApplyRecommendedSettings))
+	mux.HandleFunc("/api/images/boot-readiness", readWrap(s.handleBootReadiness))
 	mux.HandleFunc("/api/images/redetect", adminWrap(adminHandler.RedetectImage))
 	mux.HandleFunc("/api/images/boot-candidates", readWrap(adminHandler.BootFileCandidates))
 	mux.HandleFunc("/api/images/patch-smb", adminWrap(adminHandler.PatchImageSMB))
