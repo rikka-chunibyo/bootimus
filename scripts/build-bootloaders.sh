@@ -26,12 +26,14 @@ COPY ipxe-http-range.patch /build/ipxe-http-range.patch
 # offsets are formatted by hand. See bootimus issues #56 and #140.
 RUN cd /build/ipxe && git apply /build/ipxe-http-range.patch
 WORKDIR /build/ipxe/src
+RUN echo "#define CONSOLE_CMD" > config/local/general.h && \
+    echo "#define CONSOLE_FRAMEBUFFER" > config/local/console.h
 # NO_WERROR=1 silences array-bounds -Werror hits from newer GCC (bookworm) on
 # older iPXE sources. Safe: they're warnings, not correctness bugs.
-RUN make NO_WERROR=1 bin/undionly.kpxe EMBED=embed.ipxe
-RUN make NO_WERROR=1 bin-x86_64-efi/ipxe.efi EMBED=embed.ipxe
-RUN make NO_WERROR=1 bin-x86_64-efi/ipxe.usb EMBED=embed.ipxe
-RUN make NO_WERROR=1 CROSS=aarch64-linux-gnu- bin-arm64-efi/ipxe.efi EMBED=embed.ipxe
+RUN make NO_WERROR=1 EXTRA_CFLAGS=-std=gnu17 bin/undionly.kpxe EMBED=embed.ipxe
+RUN make NO_WERROR=1 EXTRA_CFLAGS=-std=gnu17 bin-x86_64-efi/ipxe.efi EMBED=embed.ipxe
+RUN make NO_WERROR=1 EXTRA_CFLAGS=-std=gnu17 bin-x86_64-efi/ipxe.usb EMBED=embed.ipxe
+RUN make NO_WERROR=1 EXTRA_CFLAGS=-std=gnu17 CROSS=aarch64-linux-gnu- bin-arm64-efi/ipxe.efi EMBED=embed.ipxe
 DOCKERFILE
 
 CID=$(docker create ipxe-builder echo)

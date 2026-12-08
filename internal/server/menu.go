@@ -62,8 +62,20 @@ func (s *Server) resolveSANTarget(client *models.Client) (*models.SANTarget, boo
 }
 
 func (s *Server) generateIPXEMenuWithAccess(images []models.Image, macAddress string, nbID uint, nextBootSANID uint, access bootMenuAccess) string {
-	var groups []*models.ImageGroup
 	var theme *models.MenuTheme
+	if s.config.Storage != nil {
+		var err error
+		theme, err = s.config.Storage.GetMenuTheme()
+		if err != nil {
+			log.Printf("Warning: Failed to load menu theme: %v", err)
+			return bootProtectionUnavailable()
+		}
+	}
+	return s.generateThemedMenu(images, macAddress, nbID, nextBootSANID, access, theme)
+}
+
+func (s *Server) generateThemedMenu(images []models.Image, macAddress string, nbID uint, nextBootSANID uint, access bootMenuAccess, theme *models.MenuTheme) string {
+	var groups []*models.ImageGroup
 	var client *models.Client
 
 	if s.config.Storage != nil {
@@ -71,13 +83,6 @@ func (s *Server) generateIPXEMenuWithAccess(images []models.Image, macAddress st
 		groups, err = s.config.Storage.ListImageGroups()
 		if err != nil {
 			log.Printf("Warning: Failed to load image groups: %v", err)
-			groups = nil
-		}
-
-		theme, err = s.config.Storage.GetMenuTheme()
-		if err != nil {
-			log.Printf("Warning: Failed to load menu theme: %v", err)
-			return bootProtectionUnavailable()
 		}
 
 		if c, err := s.config.Storage.GetClient(macAddress); err == nil {
@@ -177,8 +182,10 @@ func (mb *MenuBuilder) Build() string {
 	} else if mb.nextBootSAN && mb.sanTarget != nil {
 		sb.WriteString("goto san\n\n")
 	}
+	sb.WriteString(mb.appearanceScript())
 	sb.WriteString(mb.buildMainMenu())
 	sb.WriteString(mb.buildGroupMenus())
+	sb.WriteString(mb.buildRecoveryMenu())
 	sb.WriteString(mb.buildImageBootSections())
 	sb.WriteString(mb.buildDiskImagingSection())
 	sb.WriteString(mb.buildFooter())
@@ -255,8 +262,10 @@ func (mb *MenuBuilder) resolveDefaultItem(visibleGroups []*models.ImageGroup, un
 }
 
 func (mb *MenuBuilder) menuTitle() string {
-	if mb.theme != nil && mb.theme.Title != "" {
-		return mb.theme.Title
+	if mb.theme != nil {
+		if title := menuText(mb.theme.Title); title != "" {
+			return title
+		}
 	}
 	return "Bootimus - Boot Menu"
 }
@@ -285,28 +294,23 @@ func (mb *MenuBuilder) buildMainMenu() string {
 		}
 	}
 
-	if len(mb.enabledTools) > 0 {
-		sb.WriteString("item --gap -- Tools:\n")
-		sb.WriteString("item tools Tools >>\n")
+	if len(ungroupedImages) > 0 {
+		sb.WriteString("item --gap -- Installers:\n")
+		for _, img := range ungroupedImages {
+			mb.writeInstallerItem(&sb, img)
+		}
 	}
 
 	if len(visibleGroups) > 0 {
-		sb.WriteString("item --gap -- Groups:\n")
+		sb.WriteString("item --gap -- Image Groups:\n")
 		for _, group := range visibleGroups {
-			sb.WriteString(fmt.Sprintf("item group%d %s\n", group.ID, group.Name))
+			fmt.Fprintf(&sb, "item group%d %s\n", group.ID, group.Name)
 		}
 	}
 
-	if len(ungroupedImages) > 0 {
-		sb.WriteString("item --gap -- Images:\n")
-		for _, img := range ungroupedImages {
-			sizeStr := formatSize(img.Size)
-			extractedTag := ""
-			if img.Extracted {
-				extractedTag = " [kernel]"
-			}
-			sb.WriteString(fmt.Sprintf("item iso%d %s (%s)%s\n", img.ID, img.Name, sizeStr, extractedTag))
-		}
+	if len(mb.enabledTools) > 0 {
+		sb.WriteString("item --gap -- Recovery:\n")
+		sb.WriteString("item tools Recovery Tools >>\n")
 	}
 
 	if mb.sanTarget != nil {
@@ -368,14 +372,9 @@ func (mb *MenuBuilder) buildGroupMenus() string {
 		}
 
 		if len(groupImages) > 0 {
-			sb.WriteString("item --gap -- Images:\n")
+			sb.WriteString("item --gap -- Installers:\n")
 			for _, img := range groupImages {
-				sizeStr := formatSize(img.Size)
-				extractedTag := ""
-				if img.Extracted {
-					extractedTag = " [kernel]"
-				}
-				sb.WriteString(fmt.Sprintf("item iso%d %s (%s)%s\n", img.ID, img.Name, sizeStr, extractedTag))
+				mb.writeInstallerItem(&sb, img)
 			}
 		}
 
@@ -397,6 +396,17 @@ func (mb *MenuBuilder) buildGroupMenus() string {
 	}
 
 	return sb.String()
+}
+
+func (mb *MenuBuilder) writeInstallerItem(sb *strings.Builder, image models.Image) {
+	fmt.Fprintf(sb, "item iso%d %s", image.ID, image.Name)
+	if !menuAppearance(mb.theme).Compact {
+		fmt.Fprintf(sb, " (%s)", formatSize(image.Size))
+	}
+	if image.Extracted {
+		sb.WriteString(" [kernel]")
+	}
+	sb.WriteByte('\n')
 }
 
 func (mb *MenuBuilder) buildImageBootSections() string {
@@ -660,23 +670,25 @@ func (mb *MenuBuilder) expandPlaceholders(img *models.Image, text, baseURL, enco
 	return text
 }
 
-func (mb *MenuBuilder) buildFooter() string {
+func (mb *MenuBuilder) buildRecoveryMenu() string {
 	var sb strings.Builder
 
 	if len(mb.enabledTools) > 0 {
 		sb.WriteString(":tools\n")
-		sb.WriteString(fmt.Sprintf("menu %s - Tools\n", mb.menuTitle()))
+		sb.WriteString(fmt.Sprintf("menu %s - Recovery Tools\n", mb.menuTitle()))
 		for _, t := range mb.enabledTools {
 			sb.WriteString(fmt.Sprintf("item tool-%s %s\n", t.Name, t.DisplayName))
 		}
 		sb.WriteString("item --gap --\n")
-		sb.WriteString("item back << Back to main menu\n")
+		sb.WriteString("item start << Back to main menu\n")
 		sb.WriteString("choose selected || goto start\n")
 		sb.WriteString("goto ${selected}\n\n")
-
-		sb.WriteString(":back\n")
-		sb.WriteString("goto start\n\n")
 	}
+	return sb.String()
+}
+
+func (mb *MenuBuilder) buildFooter() string {
+	var sb strings.Builder
 
 	for _, t := range mb.enabledTools {
 		sb.WriteString(fmt.Sprintf(":tool-%s\n", t.Name))

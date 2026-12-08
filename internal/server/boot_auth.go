@@ -191,11 +191,12 @@ func (server *Server) bootPasswordMenu(mac string, theme *models.MenuTheme) stri
 	if err != nil {
 		return bootProtectionUnavailableWithTheme(theme)
 	}
+	menu := MenuBuilder{theme: theme, serverAddr: server.config.ServerAddr, httpPort: server.config.HTTPPort}
 	return fmt.Sprintf(`#!ipxe
-clear bootimus_password
+%sclear bootimus_password
 clear bootimus_session
 :start
-menu Bootimus - Password required
+menu %s - Password required
 item unlock Enter network-boot menu
 item local Boot from Local Disk
 %s%s || goto start
@@ -221,7 +222,7 @@ sleep 1
 clear bootimus_password
 params --name bootimus --delete ||
 goto start
-%s%s`, items, lockedMenuChoice(theme), mac, endpoint, bootPasswordLocal, sections)
+%s%s`, menu.appearanceScript(), menu.menuTitle(), items, lockedMenuChoice(theme), mac, endpoint, bootPasswordLocal, sections)
 }
 
 func (builder *MenuBuilder) buildImagePasswordGate(imageID uint) string {

@@ -281,7 +281,7 @@ func TestWinPEToolBootsWithNamedWimbootAssets(t *testing.T) {
 		Name: "hirens", DisplayName: "Hiren's BootCD PE (x64)", BootMethod: tools.BootMethodWimboot,
 		KernelURL: base + "/sources/boot.wim", BCDURL: base + "/boot/bcd", BootSDIURL: base + "/boot/boot.sdi",
 	}}
-	menu := mb.buildFooter()
+	menu := mb.Build()
 	for _, line := range []string{
 		"item tool-hirens Hiren's BootCD PE (x64)",
 		"kernel http://10.0.0.1:8080/wimboot || goto failed",
@@ -314,7 +314,7 @@ func TestSuperGrub2ToolChainsOnX64UEFI(t *testing.T) {
 
 	mb := testMenuBuilder(nil)
 	mb.enabledTools = manager.GetEnabledTools("http://10.0.0.1:8080")
-	menu := mb.buildFooter()
+	menu := mb.Build()
 	for _, want := range []string{
 		"item tool-supergrub2 Super Grub2 Disk (x86-64 UEFI)\n",
 		"iseq ${platform} efi && iseq ${buildarch} x86_64 || goto tool-supergrub2-unsupported\n",

@@ -638,15 +638,16 @@ type MenuTheme struct {
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 
-	Title                string    `gorm:"default:Bootimus - Boot Menu" json:"title"`
-	MenuTimeout          int       `gorm:"default:30" json:"menu_timeout"` // seconds, 0 = no timeout (wait forever)
-	DefaultMenuItem      string    `gorm:"default:local" json:"default_menu_item"`
-	LockedMenuLocalBoot  bool      `gorm:"default:false" json:"locked_menu_local_boot"`
-	LockedMenuTimeout    int       `gorm:"default:0" json:"locked_menu_timeout"`
-	BootPasswordRequired bool      `gorm:"default:false" json:"boot_password_required"`
-	BootPasswordHash     string    `json:"-"`
-	BootPasswordRevision string    `json:"boot_password_revision,omitempty"`
-	BootPasswordSourceAt time.Time `json:"-"`
+	Title                string         `gorm:"default:Bootimus - Boot Menu" json:"title"`
+	MenuTimeout          int            `gorm:"default:30" json:"menu_timeout"` // seconds, 0 = no timeout (wait forever)
+	DefaultMenuItem      string         `gorm:"default:local" json:"default_menu_item"`
+	Appearance           MenuAppearance `gorm:"embedded;embeddedPrefix:appearance_" json:"appearance"`
+	LockedMenuLocalBoot  bool           `gorm:"default:false" json:"locked_menu_local_boot"`
+	LockedMenuTimeout    int            `gorm:"default:0" json:"locked_menu_timeout"`
+	BootPasswordRequired bool           `gorm:"default:false" json:"boot_password_required"`
+	BootPasswordHash     string         `json:"-"`
+	BootPasswordRevision string         `json:"boot_password_revision,omitempty"`
+	BootPasswordSourceAt time.Time      `json:"-"`
 }
 
 type BootTool struct {

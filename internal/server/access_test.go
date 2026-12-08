@@ -48,6 +48,7 @@ var viewerReadRoutes = map[string]bool{
 	"/api/scheduled-tasks":           true,
 	"/api/clients/power/status":      true,
 	"/api/clients/menu-preview":      true,
+	"/api/theme/background":          true,
 	"/api/disk-images":               true,
 	"/api/disk-images/jobs":          true,
 	"/api/clients/installs":          true,

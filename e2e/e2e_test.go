@@ -15,6 +15,10 @@ func TestE2E(t *testing.T) {
 	qemuBinary(t)
 	h.net = h.setupNetwork()
 	b := h.startBootimus()
+	b.mustAPI(http.MethodPut, "/api/theme", map[string]any{
+		"title": serialMenuTitle, "menu_timeout": 0, "default_menu_item": "local",
+		"appearance": map[string]any{"palette": "amber", "background": "unavailable.png"},
+	})
 
 	t.Run("BIOSMenu", func(t *testing.T) {
 		h.sub(t).menuStage(b, macBIOS, false)
@@ -87,6 +91,10 @@ func (h *harness) menuStage(b *bootimus, mac string, uefi bool) {
 	h.waitFor(h.scale(60*time.Second), name+" menu title on the serial console", func() (bool, string) {
 		return v.serialContains(serialMenuTitle), v.serialTail()
 	})
+	if v.serialContains("colour: command not found") || v.serialContains("cpair: command not found") ||
+		v.serialContains("console: command not found") {
+		t.Fatalf("bundled %s loader lacks the menu console commands:\n%s", name, v.serialTail())
+	}
 	if h.net.mode == networkBridge {
 		h.waitFor(h.scale(15*time.Second), name+" proxyDHCP reply recorded", func() (bool, string) {
 			return b.proxyDHCPReplied(mac)

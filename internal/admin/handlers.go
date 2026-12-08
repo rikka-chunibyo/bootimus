@@ -5583,9 +5583,10 @@ func (h *Handler) UpdateMenuTheme(w http.ResponseWriter, r *http.Request) {
 	}
 	var updates struct {
 		models.MenuTheme
-		BootPassword        *string `json:"boot_password"`
-		LockedMenuLocalBoot *bool   `json:"locked_menu_local_boot"`
-		LockedMenuTimeout   *int    `json:"locked_menu_timeout"`
+		Appearance          *models.MenuAppearance `json:"appearance"`
+		BootPassword        *string                `json:"boot_password"`
+		LockedMenuLocalBoot *bool                  `json:"locked_menu_local_boot"`
+		LockedMenuTimeout   *int                   `json:"locked_menu_timeout"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&updates); err != nil {
 		h.sendJSON(w, http.StatusBadRequest, Response{Success: false, Error: "Invalid request body"})
@@ -5597,6 +5598,14 @@ func (h *Handler) UpdateMenuTheme(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	theme := updates.MenuTheme
+	theme.Appearance = previous.Appearance
+	if updates.Appearance != nil {
+		if err := updates.Appearance.Validate(); err != nil {
+			h.sendJSON(w, http.StatusBadRequest, Response{Success: false, Error: err.Error()})
+			return
+		}
+		theme.Appearance = *updates.Appearance
+	}
 	theme.LockedMenuLocalBoot, theme.LockedMenuTimeout = previous.LockedMenuLocalBoot, previous.LockedMenuTimeout
 	if updates.LockedMenuLocalBoot != nil {
 		theme.LockedMenuLocalBoot = *updates.LockedMenuLocalBoot

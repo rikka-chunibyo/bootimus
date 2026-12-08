@@ -2,9 +2,13 @@ package server
 
 import (
 	"encoding/json"
+	"image"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -99,5 +103,108 @@ func TestInventoryWithoutDatabaseRedirectsToMenu(t *testing.T) {
 	want := url.Values{"mac": {"aa:bb:cc:dd:ee:01"}}.Encode()
 	if rec.Code != http.StatusTemporaryRedirect || location.Path != "/menu.ipxe" || location.RawQuery != want {
 		t.Fatalf("want redirect to menu for reported MAC, got %d %s", rec.Code, location)
+	}
+}
+
+func TestThemedMenuDraftAndSavedPreview(t *testing.T) {
+	env := newAccessEnv(t)
+	group := &models.ImageGroup{Name: "Linux", Enabled: true}
+	if err := env.store.CreateImageGroup(group); err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range []*models.Image{
+		{Name: "Debian", Filename: "debian.iso", Size: 1 << 30, Enabled: true, Public: true},
+		{Name: "Ubuntu", Filename: "ubuntu.iso", Size: 2 << 30, Enabled: true, Public: true, GroupID: &group.ID},
+	} {
+		if err := env.store.CreateImage(item); err != nil {
+			t.Fatal(err)
+		}
+	}
+	theme := menuPreviewDraft{
+		Title: "Lab Boot", MenuTimeout: 15, DefaultMenuItem: "local",
+		Appearance: models.MenuAppearance{Palette: "amber", Compact: true, HighlightColor: "#613399", Background: "boot screen.png"},
+	}
+	code, body := env.doJSON(http.MethodPut, "/api/theme", env.admin, theme)
+	if code != http.StatusOK {
+		t.Fatalf("save theme: %d %s", code, body)
+	}
+	// Older API clients can update the title without dropping appearance settings.
+	code, body = env.doJSON(http.MethodPut, "/api/theme", env.admin, map[string]any{
+		"title": "Lab Boot", "menu_timeout": 15, "default_menu_item": "local",
+	})
+	if code != http.StatusOK {
+		t.Fatalf("save legacy settings: %d %s", code, body)
+	}
+	const endpoint = "/api/clients/menu-preview"
+	preview := previewResponse(t, env, endpoint)
+	if preview.Menu == nil || len(preview.Menu.Screens) != 2 {
+		t.Fatalf("unexpected menu: %+v", preview.Menu)
+	}
+	main := preview.Menu.Screens[0]
+	if preview.Menu.Initial != "start" || main.Title != "Lab Boot" || main.Default != "local" || main.TimeoutMS != 15000 {
+		t.Fatalf("unexpected initial menu: %+v", main)
+	}
+	if preview.Menu.Palette.Highlight != "#613399" || preview.Menu.Background != "boot screen.png" {
+		t.Fatalf("appearance missing: %+v", preview.Menu)
+	}
+	if !strings.Contains(preview.Script, "console --picture http://10.0.0.1:8080/menu-background.png?name=boot+screen.png && set bootimus_canvas 9 ||") ||
+		!strings.Contains(preview.Script, "colour --basic 3 --rgb 0x613399 4 ||") ||
+		strings.Contains(preview.Script, "Debian (") || strings.Contains(preview.Script, "Ubuntu (") {
+		t.Fatalf("unexpected themed script:\n%s", preview.Script)
+	}
+	if main.Items[0].Label != "Installers:" || main.Items[1].Label != "Debian" ||
+		preview.Menu.Screens[1].Title != "Lab Boot - Linux" {
+		t.Fatalf("expected installer above the groups: %+v", preview.Menu.Screens)
+	}
+
+	theme.Title, theme.MenuTimeout, theme.Appearance = "Draft", 0, models.MenuAppearance{Palette: "classic"}
+	raw, err := json.Marshal(theme)
+	if err != nil {
+		t.Fatal(err)
+	}
+	query := url.Values{"draft": {string(raw)}}.Encode()
+	draft := previewResponse(t, env, endpoint+"?"+query)
+	if draft.Menu.Screens[0].Title != "Draft" || draft.Menu.Screens[0].TimeoutMS != 0 || !strings.Contains(draft.Script, "Debian (1.0 GB)") {
+		t.Fatalf("draft changes missing: %+v", draft.Menu)
+	}
+	if after := previewResponse(t, env, endpoint); after.Script != preview.Script {
+		t.Fatal("preview draft changed saved settings")
+	}
+
+	theme.Appearance.HighlightColor = "invalid"
+	code, _ = env.doJSON(http.MethodPut, "/api/theme", env.admin, theme)
+	if code != http.StatusBadRequest {
+		t.Fatalf("invalid palette override: want 400, got %d", code)
+	}
+}
+
+func TestPreviewBackgroundReadDoesNotChangePublicFiles(t *testing.T) {
+	env := newAccessEnv(t)
+	dir := filepath.Join(env.server.config.DataDir, "files")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Create(filepath.Join(dir, "lab.png"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = png.Encode(f, image.NewRGBA(image.Rect(0, 0, 2, 2)))
+	f.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const endpoint = "/api/theme/background?name=lab.png"
+	if code, _ := env.do(http.MethodGet, endpoint, env.viewer); code != http.StatusNotFound {
+		t.Fatalf("unregistered background: got %d", code)
+	}
+	entry := &models.CustomFile{Filename: "lab.png", OriginalName: "lab.png", Public: true}
+	if err := env.store.CreateCustomFile(entry); err != nil {
+		t.Fatal(err)
+	}
+	if code, body := env.do(http.MethodGet, endpoint, env.viewer); code != http.StatusOK || !strings.HasPrefix(body, "\x89PNG") {
+		t.Fatalf("public PNG: got %d", code)
+	}
+	if _, err := env.store.GetCustomFileByFilename(entry.Filename); err != nil {
+		t.Fatalf("background read changed file registration: %v", err)
 	}
 }

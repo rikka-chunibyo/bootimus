@@ -965,14 +965,41 @@
             <div class="card">
                 <h2>Boot Menu</h2>
                 <p style="color: var(--text-secondary); margin-bottom: 20px;">
-                    Configure the PXE boot menu seen by clients — title, timeout, and default fallback action.
-                    Console resolution may not be supported by all iPXE firmware builds.
+                    Customize the menu shown when clients boot over the network.
                 </p>
                 <form id="theme-form">
                     <div class="form-group">
-                        <label>Menu Title</label>
-                        <input type="text" id="theme-title" placeholder="Bootimus - Boot Menu">
+                        <label for="theme-title">Menu Title</label>
+                        <input type="text" id="theme-title" maxlength="100" placeholder="Bootimus - Boot Menu">
                     </div>
+                    <fieldset class="boot-theme-appearance">
+                        <legend>Appearance</legend>
+                        <div class="form-group">
+                            <label for="theme-palette">Color preset</label>
+                            <select id="theme-palette">
+                                <option value="slate">Slate</option>
+                                <option value="amber">Amber</option>
+                                <option value="classic">Classic Blue</option>
+                            </select>
+                        </div>
+                        <div class="form-group boot-theme-color">
+                            <label class="checkbox-group"><input type="checkbox" id="theme-custom-text"> Custom text color</label>
+                            <input type="color" id="theme-text-color" aria-label="Text color" disabled>
+                        </div>
+                        <div class="form-group boot-theme-color">
+                            <label class="checkbox-group"><input type="checkbox" id="theme-custom-highlight"> Custom highlight color</label>
+                            <input type="color" id="theme-highlight-color" aria-label="Highlight color" disabled>
+                        </div>
+                        <div class="form-group">
+                            <label class="checkbox-group"><input type="checkbox" id="theme-compact"> Hide ISO sizes</label>
+                        </div>
+                        <div class="form-group boot-theme-background">
+                            <label for="theme-background">Background (optional)</label>
+                            <input type="text" id="theme-background" maxlength="124" placeholder="boot-menu.png" list="theme-background-list">
+                            <datalist id="theme-background-list"></datalist>
+                            <small>Choose a PNG from Public Files. Clients without a graphics console use the text theme.</small>
+                        </div>
+                    </fieldset>
                     <div class="form-group">
                         <label for="theme-boot-password">Boot menu password</label>
                         <input type="password" id="theme-boot-password" autocomplete="new-password">
@@ -988,12 +1015,12 @@
                         <small>Only applies before the global password is entered. Set a timeout to boot the local disk automatically; 0 waits indefinitely. Any key stops the countdown. Pending network boots remain queued until authentication.</small>
                     </div>
                     <div class="form-group">
-                        <label>Menu Timeout (seconds)</label>
-                        <input type="number" id="theme-timeout" min="0" value="30" placeholder="30">
+                        <label for="theme-timeout">Menu Timeout (seconds)</label>
+                        <input type="number" id="theme-timeout" min="0" max="86400" value="30" placeholder="30">
                         <small style="color: var(--text-secondary);">Time before auto-booting the default entry. Set to 0 to disable (wait forever).</small>
                     </div>
                     <div class="form-group">
-                        <label>Default Menu Item</label>
+                        <label for="theme-default-item">Default Menu Item</label>
                         <select id="theme-default-item" class="form-control">
                             <option value="local">Boot from Local Disk</option>
                             <option value="shell">Drop to iPXE shell</option>
@@ -1013,16 +1040,18 @@
             <div class="card" style="margin-top: 20px;">
                 <h2>Preview as Client</h2>
                 <p style="color: var(--text-secondary); margin: 0 12px 12px; font-size: 13px;">
-                    Render the exact iPXE script a client would receive, without logging a boot or consuming its next-boot action. Leave the MAC as <code>unknown</code> to see the menu an unregistered client gets.
+                    Try the menu using the settings above. Use <code>unknown</code> to see what an unregistered client gets.
                 </p>
                 <div style="display: flex; gap: 10px; align-items: center; padding: 0 12px 12px; flex-wrap: wrap;">
+                    <label for="menu-preview-mac">Client MAC address</label>
                     <input type="text" id="menu-preview-mac" value="unknown" placeholder="aa:bb:cc:dd:ee:ff" style="width: 220px;" list="menu-preview-mac-list">
                     <datalist id="menu-preview-mac-list"></datalist>
-                    <button class="btn" type="button" onclick="previewBootMenu(document.getElementById('menu-preview-mac').value)">
+                    <button class="btn" type="button" onclick="previewBootMenu(document.getElementById('menu-preview-mac').value, true)">
                         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
                         Preview Menu
                     </button>
                 </div>
+                <div id="menu-preview-inline"></div>
             </div>
         </div>
 
@@ -1890,16 +1919,35 @@
         </div>
     </div>
 
-    <div id="menu-preview-modal" class="modal">
-        <div class="modal-content" style="max-width: 860px;">
+    <div id="menu-preview-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="menu-preview-heading">
+        <div class="modal-content menu-preview-dialog">
             <div class="modal-header">
-                <h2>Boot Menu Preview</h2>
+                <h2 id="menu-preview-heading">Boot Menu Preview</h2>
             </div>
-            <p id="menu-preview-summary" style="color: var(--text-secondary); margin-bottom: 12px; font-size: 13px;"></p>
-            <pre id="menu-preview-script" style="background: #1a1a1a; color: #e0e0e0; padding: 16px; border-radius: var(--radius-sm); max-height: 60vh; overflow: auto; font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 12px; line-height: 1.5; white-space: pre; margin: 0 0 16px;"></pre>
-            <button type="button" class="btn btn-primary" onclick="copyMenuPreview()">Copy</button>
-            <button type="button" class="btn" onclick="downloadMenuPreview()" style="margin-left: 8px;">Download</button>
-            <button type="button" class="btn" onclick="closeModal('menu-preview-modal')" style="margin-left: 8px;">Close</button>
+            <div id="menu-preview-dialog-target"></div>
+        </div>
+    </div>
+    <div id="menu-preview-content" class="boot-preview" hidden>
+        <p id="menu-preview-summary" class="boot-preview-summary" aria-live="polite"></p>
+        <div class="boot-preview-tabs">
+            <button type="button" class="btn" id="menu-preview-visual-tab" aria-pressed="true" onclick="showMenuPreviewTab(true)">Menu</button>
+            <button type="button" class="btn" id="menu-preview-script-tab" aria-pressed="false" onclick="showMenuPreviewTab(false)">Script</button>
+        </div>
+        <div id="menu-preview-console" class="boot-preview-console">
+            <img id="menu-preview-background" class="boot-preview-background" alt="" hidden>
+            <div class="boot-preview-screen">
+                <h3 id="menu-preview-title"></h3>
+                <p id="menu-preview-notice" class="boot-preview-notice" hidden></p>
+                <ul id="menu-preview-items" class="boot-preview-items" aria-label="PXE menu entries" onkeydown="handleMenuPreviewKey(event)"></ul>
+                <p id="menu-preview-footer" class="boot-preview-footer" aria-live="polite"></p>
+            </div>
+        </div>
+        <div id="menu-preview-script-panel" hidden>
+            <pre id="menu-preview-script" class="boot-preview-script" tabindex="0"></pre>
+            <div class="boot-preview-tabs">
+                <button type="button" class="btn" onclick="copyMenuPreview()">Copy</button>
+                <button type="button" class="btn" onclick="downloadMenuPreview()">Download</button>
+            </div>
         </div>
     </div>
 

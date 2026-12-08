@@ -437,7 +437,9 @@ Render the exact iPXE script a client will receive without waiting for it to PXE
 - Click **"Preview Menu"** on a client row, or
 - Open **Boot Menu** → **Preview as Client**, enter a MAC address (or leave `unknown` for an unregistered client) and click **"Preview Menu"**
 
-The modal shows whether the MAC is a registered client, whether it would receive the normal menu or a cluster install boot, any pending next-boot image, and the full script with **Copy** and **Download** buttons.
+The visual preview shows the menu, submenus, default entry, timeout, and any automatic boot action. Use the arrow keys and Enter to navigate. Select **Script** to copy or download the generated iPXE script.
+
+On **Boot Menu**, the preview updates as you edit the title, timeout, and appearance. Save to apply the theme to PXE clients. Choose a palette, override the text or highlight color, or hide ISO sizes. For an optional background, upload a PNG in **Public Files** (up to 4 MiB and 4096 × 2160) and select its filename. The bundled default bootloaders support menu colors and try the graphical console for custom RGB colors or a background. Clients without a graphical console use the preset ANSI colors. Older and signed loaders without the color commands use the standard text menu.
 
 ### Via API
 

@@ -3716,7 +3716,9 @@ function setupForms() {
         }
     });
 
-    document.getElementById('theme-form').addEventListener('submit', saveTheme);
+    const themeForm = document.getElementById('theme-form');
+    themeForm.addEventListener('submit', saveTheme);
+    themeForm.addEventListener('input', refreshInlineMenuPreview);
     document.getElementById('add-custom-tool-form').addEventListener('submit', createCustomTool);
     document.getElementById('add-profile-form').addEventListener('submit', createProfile);
     const wf = document.getElementById('webhook-form');
@@ -3917,6 +3919,16 @@ async function loadTheme() {
             document.getElementById('theme-title').value = data.data.title || '';
             document.getElementById('theme-timeout').value = data.data.menu_timeout != null ? data.data.menu_timeout : 30;
             document.getElementById('theme-default-item').value = data.data.default_menu_item || '';
+            const appearance = data.data.appearance || {};
+            document.getElementById('theme-palette').value = appearance.palette || 'slate';
+            document.getElementById('theme-compact').checked = appearance.compact === true;
+            document.getElementById('theme-background').value = appearance.background || '';
+            for (const [field, value] of [['text', appearance.text_color], ['highlight', appearance.highlight_color]]) {
+                document.getElementById(`theme-custom-${field}`).checked = Boolean(value);
+                document.getElementById(`theme-${field}-color`).value = value || (field === 'text' ? '#e3ebf8' : '#76cadd');
+            }
+            updateThemeColorControls();
+            refreshInlineMenuPreview();
             document.getElementById('theme-locked-local-boot').checked = data.data.locked_menu_local_boot === true;
             document.getElementById('theme-locked-timeout').value = data.data.locked_menu_timeout ?? 0;
             document.getElementById('theme-locked-timeout').disabled = !data.data.locked_menu_local_boot;
@@ -3937,12 +3949,32 @@ function validateBootPassword(password) {
     return true;
 }
 
-async function saveTheme(e) {
-    e.preventDefault();
-    const theme = {
+function menuThemeDraft() {
+    return {
         title: document.getElementById('theme-title').value,
         menu_timeout: parseInt(document.getElementById('theme-timeout').value) || 0,
         default_menu_item: document.getElementById('theme-default-item').value,
+        appearance: {
+            palette: document.getElementById('theme-palette').value,
+            text_color: document.getElementById('theme-custom-text').checked ? document.getElementById('theme-text-color').value : '',
+            highlight_color: document.getElementById('theme-custom-highlight').checked ? document.getElementById('theme-highlight-color').value : '',
+            compact: document.getElementById('theme-compact').checked,
+            background: document.getElementById('theme-background').value.trim(),
+        },
+    };
+}
+
+function updateThemeColorControls() {
+    for (const field of ['text', 'highlight']) {
+        document.getElementById(`theme-${field}-color`).disabled =
+            isReadOnly() || !document.getElementById(`theme-custom-${field}`).checked;
+    }
+}
+
+async function saveTheme(e) {
+    e.preventDefault();
+    const theme = {
+        ...menuThemeDraft(),
         locked_menu_local_boot: document.getElementById('theme-locked-local-boot').checked,
         locked_menu_timeout: Number(document.getElementById('theme-locked-timeout').value),
     };
@@ -5766,6 +5798,9 @@ async function loadPublicFiles() {
 
         if (data.success) {
             const publicFiles = (data.data || []).filter(f => f.public);
+            document.getElementById('theme-background-list').replaceChildren(
+                ...publicFiles.filter(file => /\.png$/i.test(file.filename)).map(file => new Option(file.filename))
+            );
             renderPublicFilesTable(publicFiles);
         } else {
             container.innerHTML = `<p class="error">Failed to load files: ${data.error}</p>`;
@@ -9041,29 +9076,180 @@ function populateMenuPreviewMACs() {
     ).join('');
 }
 
-async function previewBootMenu(mac) {
-    const query = mac && mac.trim() ? `?mac=${encodeURIComponent(mac.trim())}` : '';
+let menuPreviewRequest = 0;
+let menuPreviewTimer;
+let menuPreviewPath = [];
+let menuPreviewBackgroundURL = '';
+
+function refreshInlineMenuPreview() {
+    updateThemeColorControls();
+    clearTimeout(menuPreviewTimer);
+    const pane = document.getElementById('menu-preview-content');
+    if (pane.parentElement.id !== 'menu-preview-inline') return;
+    menuPreviewTimer = setTimeout(() => {
+        previewBootMenu(document.getElementById('menu-preview-mac').value, true, true);
+    }, 220);
+}
+
+async function previewBootMenu(mac, inline = false, refresh = false) {
+    const params = new URLSearchParams({ mac: mac?.trim() || 'unknown' });
+    if (inline) params.set('draft', JSON.stringify(menuThemeDraft()));
+    const request = ++menuPreviewRequest;
+    const content = document.getElementById('menu-preview-content');
+    const target = document.getElementById(inline ? 'menu-preview-inline' : 'menu-preview-dialog-target');
+    target.append(content);
+    content.hidden = false;
+    if (!inline) showModal('menu-preview-modal');
+    const summary = document.getElementById('menu-preview-summary');
+    if (!refresh) summary.textContent = 'Loading menu…';
     try {
-        const res = await authFetch(`${API_BASE}/clients/menu-preview${query}`);
-        const data = await res.json();
-        if (!data.success) {
-            showAlert(data.error || 'Failed to render boot menu preview', 'error');
-            return;
-        }
+        const response = await authFetch(`${API_BASE}/clients/menu-preview?${params}`);
+        const data = await response.json();
+        if (request !== menuPreviewRequest) return;
+        if (!data.success) throw new Error(data.error || 'Failed to render boot menu preview');
         menuPreviewData = data.data;
-        const parts = [`MAC: ${escapeHtml(menuPreviewData.mac)}`];
-        parts.push(menuPreviewData.known_client
-            ? `Client: ${escapeHtml(menuPreviewData.client_name || '(unnamed)')}`
-            : 'Client: not registered (anonymous menu)');
-        parts.push(menuPreviewData.kind === 'install' ? 'Kind: cluster install boot' : 'Kind: boot menu');
-        if (menuPreviewData.next_boot_image) {
-            parts.push(`Next boot: ${escapeHtml(menuPreviewData.next_boot_image)}`);
-        }
-        document.getElementById('menu-preview-summary').innerHTML = parts.join(' &nbsp;·&nbsp; ');
+        const parts = [menuPreviewData.known_client
+            ? (menuPreviewData.client_name || menuPreviewData.mac)
+            : `${menuPreviewData.mac} (unregistered)`];
+        if (menuPreviewData.next_boot_image) parts.push(`Next boot: ${menuPreviewData.next_boot_image}`);
+        if (menuPreviewData.disk_job) parts.push(menuPreviewData.disk_job);
+        summary.textContent = parts.join(' · ');
         document.getElementById('menu-preview-script').textContent = menuPreviewData.script || '';
-        showModal('menu-preview-modal');
-    } catch (err) {
-        showAlert('Failed to render boot menu preview: ' + err.message, 'error');
+        const menu = menuPreviewData.menu;
+        const screens = menu?.screens || [];
+        menuPreviewPath = refresh ? menuPreviewPath.filter(id => screens.some(screen => screen.id === id)) : [];
+        if (!menuPreviewPath.length && menu?.initial) menuPreviewPath.push(menu.initial);
+        if (!refresh) showMenuPreviewTab(true);
+        renderMenuPreview(!inline && !refresh);
+        loadMenuPreviewBackground(menu?.background || '', request);
+    } catch (error) {
+        if (request !== menuPreviewRequest) return;
+        summary.textContent = error.message;
+        if (!refresh) {
+            menuPreviewData = null;
+            menuPreviewPath = [];
+            document.getElementById('menu-preview-script').textContent = '';
+            showMenuPreviewTab(true);
+            renderMenuPreview();
+            loadMenuPreviewBackground('', request);
+        }
+    }
+}
+
+function showMenuPreviewTab(visual) {
+    document.getElementById('menu-preview-console').hidden = !visual;
+    document.getElementById('menu-preview-script-panel').hidden = visual;
+    document.getElementById('menu-preview-visual-tab').setAttribute('aria-pressed', visual);
+    document.getElementById('menu-preview-script-tab').setAttribute('aria-pressed', !visual);
+}
+
+function renderMenuPreview(focus = false) {
+    const menu = menuPreviewData?.menu;
+    const screens = menu?.screens || [];
+    const screen = screens.find(entry => entry.id === menuPreviewPath.at(-1));
+    const console = document.getElementById('menu-preview-console');
+    for (const color of ['canvas', 'text', 'separator', 'highlight', 'highlight_text']) {
+        console.style.setProperty(`--boot-preview-${color}`, menu?.palette?.[color] || '');
+    }
+    document.getElementById('menu-preview-title').textContent = screen?.title || 'Boot Menu';
+    const list = document.getElementById('menu-preview-items');
+    list.replaceChildren();
+    for (const item of screen?.items || []) {
+        const row = document.createElement('li');
+        if (item.id) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.textContent = item.label;
+            button.classList.toggle('is-default', item.id === screen.default);
+            if (item.id === screen.default) button.setAttribute('aria-label', `${item.label} (default)`);
+            button.addEventListener('click', () => selectMenuPreviewItem(item));
+            row.append(button);
+        } else {
+            row.className = 'boot-preview-separator';
+            row.textContent = item.label;
+        }
+        list.append(row);
+    }
+
+    const notices = {
+        locked: 'This client must unlock the menu to see protected installers.',
+        unavailable: 'Bootimus could only offer local boot. See Script for details.',
+        install: 'This client is scheduled to boot a cluster installer directly.',
+    };
+    let notice = notices[menuPreviewData?.kind] || '';
+    if (menu?.automatic) {
+        const entry = screens.flatMap(entry => entry.items).find(item => item.id === menu.automatic);
+        notice = `Boots immediately into ${menuPreviewData.next_boot_image || entry?.label || menuPreviewData.disk_job || menu.automatic}.`;
+    } else if (!notice && screen && !screens.some(entry => entry.items.some(item => /^iso[0-9]+$/.test(item.id)))) {
+        notice = 'No installer images are available to this client.';
+    }
+    const message = document.getElementById('menu-preview-notice');
+    message.textContent = notice;
+    message.hidden = !notice;
+    setMenuPreviewFooter(screen);
+    if (focus) (list.querySelector('.is-default') || list.querySelector('button') || document.getElementById('menu-preview-visual-tab')).focus();
+}
+
+function setMenuPreviewFooter(screen) {
+    const footer = document.getElementById('menu-preview-footer');
+    if (!screen) {
+        footer.textContent = '';
+        return;
+    }
+    const defaultItem = screen.items.find(item => item.id === screen.default);
+    const timeout = screen.timeout_ms ? `${screen.timeout_ms / 1000}s timeout` : 'No timeout';
+    footer.textContent = defaultItem ? `Default: ${defaultItem.label} · ${timeout}` : timeout;
+}
+
+function selectMenuPreviewItem(item) {
+    const target = item.id;
+    if (menuPreviewData.menu.screens.some(screen => screen.id === target)) {
+        const existing = menuPreviewPath.lastIndexOf(target);
+        menuPreviewPath = existing >= 0 ? menuPreviewPath.slice(0, existing + 1) : [...menuPreviewPath, target];
+        renderMenuPreview(true);
+    } else {
+        document.getElementById('menu-preview-footer').textContent = `Selected: ${item.label} · Preview only`;
+    }
+}
+
+function handleMenuPreviewKey(event) {
+    const buttons = [...event.currentTarget.querySelectorAll('button')];
+    const current = buttons.indexOf(event.target);
+    if (current < 0) return;
+    const next = {
+        ArrowUp: Math.max(0, current - 1),
+        ArrowDown: Math.min(buttons.length - 1, current + 1),
+        Home: 0,
+        End: buttons.length - 1,
+    }[event.key];
+    if (next !== undefined) {
+        event.preventDefault();
+        buttons[next]?.focus();
+    } else if (event.key === 'Escape' && menuPreviewPath.length > 1) {
+        event.preventDefault();
+        event.stopPropagation();
+        menuPreviewPath.pop();
+        renderMenuPreview(true);
+    }
+}
+
+async function loadMenuPreviewBackground(name, request) {
+    const image = document.getElementById('menu-preview-background');
+    image.hidden = true;
+    if (menuPreviewBackgroundURL) URL.revokeObjectURL(menuPreviewBackgroundURL);
+    menuPreviewBackgroundURL = '';
+    image.removeAttribute('src');
+    if (!name) return;
+    try {
+        const response = await authFetch(`${API_BASE}/theme/background?${new URLSearchParams({ name })}`);
+        if (!response.ok) return;
+        const blob = await response.blob();
+        if (request !== menuPreviewRequest) return;
+        menuPreviewBackgroundURL = URL.createObjectURL(blob);
+        image.src = menuPreviewBackgroundURL;
+        image.hidden = false;
+    } catch (error) {
+        console.debug('Boot menu background unavailable:', error);
     }
 }
 

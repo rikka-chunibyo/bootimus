@@ -1281,6 +1281,7 @@ func (s *Server) startHTTPServer(listener net.Listener) error {
 
 	mux.HandleFunc("/inventory", s.handleInventoryReport)
 	mux.HandleFunc("/menu.ipxe", s.handleIPXEMenu)
+	mux.HandleFunc("/menu-background.png", s.handleMenuBackground)
 	mux.HandleFunc("/boot-menu-image", s.handleBootMenuImage)
 
 	toolsDir := filepath.Join(s.config.DataDir, "tools")
@@ -1965,6 +1966,7 @@ func (s *Server) setupAdminInterface(mux *http.ServeMux) {
 	mux.HandleFunc("/api/clients/power", adminWrap(adminHandler.PowerClient))
 	mux.HandleFunc("/api/clients/power/status", readWrap(adminHandler.PowerStatusClient))
 	mux.HandleFunc("/api/clients/menu-preview", readWrap(s.handleMenuPreview))
+	mux.HandleFunc("/api/theme/background", readWrap(s.handleMenuBackground))
 	mux.HandleFunc("/api/disk-images", readWrap(adminHandler.DiskImages))
 	mux.HandleFunc("/api/disk-images/capture", adminWrap(adminHandler.CaptureDisk))
 	mux.HandleFunc("/api/disk-images/deploy", adminWrap(adminHandler.DeployDiskImage))
@@ -2343,14 +2345,16 @@ func (s *Server) handleInventoryReport(w http.ResponseWriter, r *http.Request) {
 }
 
 type bootMenuRender struct {
-	MAC           string `json:"mac"`
-	KnownClient   bool   `json:"known_client"`
-	ClientName    string `json:"client_name,omitempty"`
-	NextBootImage string `json:"next_boot_image,omitempty"`
-	DiskJob       string `json:"disk_job,omitempty"`
-	Profile       string `json:"profile,omitempty"`
-	Kind          string `json:"kind"`
-	Script        string `json:"script"`
+	MAC           string       `json:"mac"`
+	KnownClient   bool         `json:"known_client"`
+	ClientName    string       `json:"client_name,omitempty"`
+	NextBootImage string       `json:"next_boot_image,omitempty"`
+	DiskJob       string       `json:"disk_job,omitempty"`
+	Profile       string       `json:"profile,omitempty"`
+	Kind          string       `json:"kind"`
+	Script        string       `json:"script"`
+	Menu          *menuPreview `json:"menu,omitempty"`
+	appearance    models.MenuAppearance
 }
 
 func normaliseMenuMAC(macAddress string) string {
@@ -2365,13 +2369,21 @@ func (s *Server) renderBootMenu(macAddress, remoteAddr string, commit bool) boot
 }
 
 func (s *Server) renderBootMenuWithAccess(macAddress, remoteAddr string, commit bool, access bootMenuAccess) bootMenuRender {
+	return s.renderBootMenuWithDraft(macAddress, remoteAddr, commit, access, nil)
+}
+
+func (s *Server) renderBootMenuWithDraft(macAddress, remoteAddr string, commit bool, access bootMenuAccess, draft *menuPreviewDraft) bootMenuRender {
 	result := bootMenuRender{MAC: macAddress, Kind: "menu"}
+	var theme *models.MenuTheme
 	if s.config.Storage != nil {
-		theme, err := s.config.Storage.GetMenuTheme()
+		var err error
+		theme, err = s.config.Storage.GetMenuTheme()
 		if err != nil {
 			result.Kind, result.Script = "unavailable", bootProtectionUnavailable()
 			return result
 		}
+		theme = draft.apply(theme)
+		result.appearance = menuAppearance(theme)
 		if (theme.BootPasswordRequired || theme.BootPasswordHash != "") && !access.global {
 			if theme.BootPasswordHash == "" {
 				result.Kind, result.Script = "unavailable", bootProtectionUnavailableWithTheme(theme)
@@ -2380,6 +2392,9 @@ func (s *Server) renderBootMenuWithAccess(macAddress, remoteAddr string, commit 
 			result.Kind, result.Script = "locked", s.bootPasswordMenu(macAddress, theme)
 			return result
 		}
+	} else {
+		theme = draft.apply(nil)
+		result.appearance = menuAppearance(theme)
 	}
 	var profileClient *models.Client
 	var profileGroup *models.ClientGroup
@@ -2483,7 +2498,7 @@ func (s *Server) renderBootMenuWithAccess(macAddress, remoteAddr string, commit 
 	}
 
 	images = s.applyProfileImages(images, profileClient, profileGroup, eff)
-	result.Script = s.generateIPXEMenuWithAccess(images, macAddress, nextBootImageID, nextBootSANID, access)
+	result.Script = s.generateThemedMenu(images, macAddress, nextBootImageID, nextBootSANID, access, theme)
 	return result
 }
 
@@ -2504,7 +2519,23 @@ func (s *Server) handleMenuPreview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	macAddress := normaliseMenuMAC(r.URL.Query().Get("mac"))
-	rendered := s.renderBootMenu(macAddress, r.RemoteAddr, false)
+	var draft *menuPreviewDraft
+	if raw := r.URL.Query().Get("draft"); raw != "" {
+		var parsed menuPreviewDraft
+		if len(raw) > 2048 || json.Unmarshal([]byte(raw), &parsed) != nil || parsed.validate() != nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			json.NewEncoder(w).Encode(map[string]any{"success": false, "error": "Invalid menu preview settings"})
+			return
+		}
+		draft = &parsed
+	}
+	rendered := s.renderBootMenuWithDraft(macAddress, r.RemoteAddr, false, bootMenuAccess{}, draft)
+	rendered.Menu = describeMenu(rendered.Script, rendered.appearance)
+	if rendered.Kind == "locked" && rendered.Menu.Initial == "choice" {
+		rendered.Kind = "unavailable"
+	}
+	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]interface{}{"success": true, "data": rendered})
 }
