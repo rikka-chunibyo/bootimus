@@ -6404,8 +6404,12 @@ async function showImagePropertiesModal(filename, opts) {
 
     document.getElementById('image-props-name').textContent = img.name;
     const readiness = document.getElementById('image-boot-readiness');
-    if (!opts.preserveTab || document.getElementById('image-props-filename').value !== img.filename) readiness.hidden = true;
-    document.getElementById('image-readiness-result').replaceChildren();
+    if (!opts.preserveTab || document.getElementById('image-props-filename').value !== img.filename) {
+        readiness.hidden = true;
+        bootReadinessRequest++;
+        document.getElementById('image-readiness-run').disabled = false;
+        document.getElementById('image-readiness-result').replaceChildren();
+    }
     document.getElementById('image-props-filename').value = img.filename;
     const logoEl = document.getElementById('image-props-logo');
     logoEl.src = distroLogoSrc(img.distro);
@@ -6719,6 +6723,8 @@ function showImageBootReadiness() {
     checkImageBootReadiness();
 }
 
+let bootReadinessRequest = 0;
+
 async function checkImageBootReadiness() {
     const filename = document.getElementById('image-props-filename').value;
     const ram = document.getElementById('image-readiness-ram');
@@ -6730,13 +6736,14 @@ async function checkImageBootReadiness() {
         mac: document.getElementById('image-readiness-client').value,
         arch: document.getElementById('image-readiness-arch').value,
     });
+    const request = ++bootReadinessRequest;
     button.disabled = true;
     result.textContent = 'Checking boot readiness…';
     try {
         const response = await authFetch(`${API_BASE}/images/boot-readiness?${query}`);
         const body = await response.json();
         if (!body.success) throw new Error(body.error || 'Could not check boot readiness');
-        if (document.getElementById('image-props-filename').value !== filename) return;
+        if (request !== bootReadinessRequest) return;
         result.replaceChildren(...body.data.map(check => {
             const row = document.createElement('p');
             row.classList.toggle('boot-readiness-warning', check.level === 'warning');
@@ -6746,9 +6753,9 @@ async function checkImageBootReadiness() {
             return row;
         }));
     } catch (error) {
-        if (document.getElementById('image-props-filename').value === filename) result.textContent = error.message;
+        if (request === bootReadinessRequest) result.textContent = error.message;
     } finally {
-        button.disabled = false;
+        if (request === bootReadinessRequest) button.disabled = false;
     }
 }
 

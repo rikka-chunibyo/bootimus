@@ -112,20 +112,32 @@ func (s *Server) handleBootReadiness(w http.ResponseWriter, r *http.Request) {
 	}
 
 	mediaSize := image.Size
-	var filesCheck *bootReadinessCheck
-	if info, err := os.Stat(filepath.Join(s.config.ISODir, filename)); err != nil || !info.Mode().IsRegular() {
-		filesCheck = &bootReadinessCheck{"Image file", "warning", "The image file is unavailable on the server."}
-	} else {
+	info, statErr := os.Stat(filepath.Join(s.config.ISODir, image.Filename))
+	fileAvailable := statErr == nil && info.Mode().IsRegular()
+	if fileAvailable {
 		mediaSize = info.Size()
-		if (image.BootMethod == "kernel" || image.BootMethod == "nfs") && image.ExtractedAt != nil && info.ModTime().After(*image.ExtractedAt) {
-			filesCheck = &bootReadinessCheck{"Extraction", "warning", "The image file is newer than its extraction. Re-extract before using those boot files."}
-		}
 	}
 
 	mb := MenuBuilder{profileManager: s.config.ProfileManager, serverAddr: s.config.ServerAddr, httpPort: s.config.HTTPPort}
 	checks := []bootReadinessCheck{archCheck, mb.bootMemoryCheck(image, mediaSize, memory)}
-	if filesCheck != nil {
-		checks = append(checks, *filesCheck)
+	if !fileAvailable {
+		checks = append(checks, bootReadinessCheck{"Image file", "warning", "The image file is unavailable on the server."})
+	}
+	if image.BootScript == "" {
+		if image.BootMethod == "kernel" || image.BootMethod == "nfs" {
+			switch {
+			case !image.Extracted:
+				checks = append(checks, bootReadinessCheck{"Extraction", "warning", "This boot mode needs extracted boot files. Extract the image before booting it."})
+			case fileAvailable && image.ExtractedAt != nil && info.ModTime().After(*image.ExtractedAt):
+				checks = append(checks, bootReadinessCheck{"Extraction", "warning", "The image file is newer than its extraction. Re-extract before using those boot files."})
+			}
+		}
+		switch {
+		case image.BootMethod == "nfs" && !s.config.NFSEnabled:
+			checks = append(checks, bootReadinessCheck{"NFS", "warning", "This boot mode requires the Bootimus NFS server to be enabled."})
+		case image.BootMethod == "nbd" && !s.config.NBDEnabled:
+			checks = append(checks, bootReadinessCheck{"NBD", "warning", "This boot mode requires the Bootimus NBD server to be enabled."})
+		}
 	}
 	respond(http.StatusOK, map[string]any{"success": true, "data": checks})
 }

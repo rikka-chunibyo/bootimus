@@ -2295,19 +2295,17 @@ func (s *Server) handleInventoryReport(w http.ResponseWriter, r *http.Request) {
 		NICChip:      r.FormValue("nic_chip"),
 	}
 
-	isNewClient := false
-	if s.config.Storage != nil {
-		if _, err := s.config.Storage.GetClient(mac); err != nil {
-			isNewClient = true
-		}
+	if s.config.Storage == nil {
+		http.Redirect(w, r, "/menu.ipxe?"+url.Values{"mac": {mac}}.Encode(), http.StatusTemporaryRedirect)
+		return
 	}
 
-	if s.config.Storage != nil {
-		if err := s.config.Storage.SaveHardwareInventory(inv); err != nil {
-			log.Printf("Inventory: Failed to save for %s: %v", mac, err)
-		} else {
-			log.Printf("Inventory: Saved hardware info for %s (product: %s, manufacturer: %s, memory: %d)", mac, inv.Product, inv.Manufacturer, inv.Memory)
-		}
+	_, err := s.config.Storage.GetClient(mac)
+	isNewClient := err != nil
+	if err := s.config.Storage.SaveHardwareInventory(inv); err != nil {
+		log.Printf("Inventory: Failed to save for %s: %v", mac, err)
+	} else {
+		log.Printf("Inventory: Saved hardware info for %s (product: %s, manufacturer: %s, memory: %d)", mac, inv.Product, inv.Manufacturer, inv.Memory)
 	}
 
 	clientName := ""

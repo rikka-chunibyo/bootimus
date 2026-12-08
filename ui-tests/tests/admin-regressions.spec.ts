@@ -72,6 +72,52 @@ test('boot readiness accepts manual SBC specs and shows the warnings', async ({ 
   await expect(modal.getByText('2.00 GiB of client RAM.', { exact: false })).toBeVisible();
 });
 
+test('an earlier readiness response cannot replace the result after reopening an image', async ({ page }) => {
+  const filename = 'readiness-race-amd64.iso';
+  const name = 'Readiness race image';
+  await page.route(/\/api\/images$/, route => route.fulfill({
+    json: { success: true, data: [{ name, filename, distro: 'ubuntu', boot_method: 'kernel' }] },
+  }));
+
+  let releaseFirst!: () => void;
+  const firstMayFinish = new Promise<void>(resolve => { releaseFirst = resolve; });
+  let firstArrived!: () => void;
+  const firstRequest = new Promise<void>(resolve => { firstArrived = resolve; });
+  let requests = 0;
+  await page.route('**/api/images/boot-readiness?*', async route => {
+    const number = ++requests;
+    if (number === 1) {
+      firstArrived();
+      await firstMayFinish;
+    }
+    await route.fulfill({
+      json: { success: true, data: [{ label: 'Memory', level: 'info', message: `Result ${number}` }] },
+    });
+  });
+
+  try {
+    await loginAsAdmin(page);
+    await openTab(page, 'images');
+    const row = page.locator('#images-table').getByRole('cell', { name, exact: true });
+    const modal = page.locator('#image-properties-modal');
+    const check = modal.getByRole('button', { name: 'Check Boot Readiness' });
+    await row.click();
+    await check.click();
+    await firstRequest;
+    await modal.getByRole('button', { name: 'Cancel', exact: true }).click();
+
+    await row.click();
+    await check.click();
+    await expect(modal.getByText('Result 2')).toBeVisible();
+    const settled = page.waitForResponse(response => response.url().includes('/api/images/boot-readiness?'));
+    releaseFirst();
+    await settled;
+    await expect(modal.getByText('Result 2')).toBeVisible();
+  } finally {
+    releaseFirst();
+  }
+});
+
 test('the image list stays scrolled during extraction and after it completes', async ({ page }) => {
   const images = Array.from({ length: 40 }, (_, i) => {
     const number = String(i).padStart(2, '0');

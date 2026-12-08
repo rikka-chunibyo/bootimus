@@ -3,6 +3,8 @@ package server
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -82,5 +84,20 @@ func TestMenuPreviewUnknownClient(t *testing.T) {
 	}
 	if code, _ := env.do(http.MethodPost, "/api/clients/menu-preview", env.admin); code != http.StatusMethodNotAllowed {
 		t.Errorf("POST menu-preview: want 405, got %d", code)
+	}
+}
+
+func TestInventoryWithoutDatabaseRedirectsToMenu(t *testing.T) {
+	server := &Server{config: &Config{}}
+	req := httptest.NewRequest(http.MethodGet, "/inventory?mac=AA-BB-CC-DD-EE-01", nil)
+	rec := httptest.NewRecorder()
+	server.handleInventoryReport(rec, req)
+	location, err := rec.Result().Location()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := url.Values{"mac": {"aa:bb:cc:dd:ee:01"}}.Encode()
+	if rec.Code != http.StatusTemporaryRedirect || location.Path != "/menu.ipxe" || location.RawQuery != want {
+		t.Fatalf("want redirect to menu for reported MAC, got %d %s", rec.Code, location)
 	}
 }

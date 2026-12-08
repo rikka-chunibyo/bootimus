@@ -63,6 +63,26 @@ func TestBootReadinessUsesClientInventoryAndManualOverrides(t *testing.T) {
 	if checks[1].Level != "info" || !strings.Contains(checks[1].Message, "streams media") {
 		t.Fatalf("NFS should not have a full-ISO RAM warning: %+v", checks)
 	}
+
+	if len(checks) != 4 || checks[2].Label != "Extraction" || checks[2].Level != "warning" ||
+		checks[3].Label != "NFS" || checks[3].Level != "warning" {
+		t.Fatalf("expected extraction and disabled NFS warnings: %+v", checks)
+	}
+	env.server.config.NFSEnabled = true
+	img.Extracted = true
+	if err := env.store.UpdateImage(filename, img); err != nil {
+		t.Fatal(err)
+	}
+	if checks = read("&mac=" + mac); len(checks) != 2 {
+		t.Fatalf("ready NFS image should only report architecture and memory: %+v", checks)
+	}
+	img.BootMethod = "nbd"
+	if err := env.store.UpdateImage(filename, img); err != nil {
+		t.Fatal(err)
+	}
+	if checks = read("&mac=" + mac); len(checks) != 3 || checks[2].Label != "NBD" || checks[2].Level != "warning" {
+		t.Fatalf("expected disabled NBD warning: %+v", checks)
+	}
 }
 
 func TestBootReadinessQualifiesUnknownBootMedia(t *testing.T) {
