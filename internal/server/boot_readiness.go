@@ -113,15 +113,19 @@ func (s *Server) handleBootReadiness(w http.ResponseWriter, r *http.Request) {
 
 	mediaSize := image.Size
 	info, statErr := os.Stat(filepath.Join(s.config.ISODir, image.Filename))
-	fileAvailable := statErr == nil && info.Mode().IsRegular()
+	fileAvailable := statErr == nil && info.Mode().IsRegular() && info.Size() > 0
 	if fileAvailable {
 		mediaSize = info.Size()
 	}
 
 	mb := MenuBuilder{profileManager: s.config.ProfileManager, serverAddr: s.config.ServerAddr, httpPort: s.config.HTTPPort}
+	_, remoteImages := s.remoteImages([]models.Image{*image})
+	remoteAssets := remoteImages[image.ID] && image.BootMethod != "nfs" && image.BootMethod != "nbd" && image.BootScript == ""
 	checks := []bootReadinessCheck{archCheck, mb.bootMemoryCheck(image, mediaSize, memory)}
-	if !fileAvailable {
-		checks = append(checks, bootReadinessCheck{"Image file", "warning", "The image file is unavailable on the server."})
+	if remoteAssets {
+		checks = append(checks, bootReadinessCheck{"Image file", "info", "This replica serves the boot assets from its primary. Their availability could not be checked locally."})
+	} else if !fileAvailable {
+		checks = append(checks, bootReadinessCheck{"Image file", "warning", "The image file is empty or unavailable on the server."})
 	}
 	if image.BootScript == "" {
 		if image.BootMethod == "kernel" || image.BootMethod == "nfs" {
@@ -130,6 +134,11 @@ func (s *Server) handleBootReadiness(w http.ResponseWriter, r *http.Request) {
 				checks = append(checks, bootReadinessCheck{"Extraction", "warning", "This boot mode needs extracted boot files. Extract the image before booting it."})
 			case fileAvailable && image.ExtractedAt != nil && info.ModTime().After(*image.ExtractedAt):
 				checks = append(checks, bootReadinessCheck{"Extraction", "warning", "The image file is newer than its extraction. Re-extract before using those boot files."})
+			}
+			if image.Extracted && !remoteAssets {
+				if missing := missingImageBootFiles(s.config.ISODir, image); len(missing) != 0 {
+					checks = append(checks, bootReadinessCheck{"Boot files", "warning", "Missing or empty: " + strings.Join(missing, ", ") + ". Re-extract before booting."})
+				}
 			}
 		}
 		switch {
@@ -140,6 +149,66 @@ func (s *Server) handleBootReadiness(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	respond(http.StatusOK, map[string]any{"success": true, "data": checks})
+}
+
+// Check local files referenced by the generated Linux, NFS and Windows entries.
+func missingImageBootFiles(isoDir string, image *models.Image) []string {
+	cache := strings.TrimSuffix(image.Filename, filepath.Ext(image.Filename))
+	var missing []string
+	root, err := os.OpenRoot(isoDir)
+	if err == nil {
+		defer root.Close()
+	}
+	require := func(directory bool, paths ...string) {
+		for _, name := range paths {
+			if root == nil || !filepath.IsLocal(name) {
+				continue
+			}
+			file := filepath.Join(cache, name)
+			info, err := root.Stat(file)
+			if err != nil {
+				continue
+			}
+			if !directory && info.Mode().IsRegular() && info.Size() > 0 {
+				return
+			}
+			if directory && info.IsDir() {
+				dir, err := root.Open(file)
+				if err == nil {
+					entries, _ := dir.Readdirnames(1)
+					dir.Close()
+					if len(entries) > 0 {
+						return
+					}
+				}
+			}
+		}
+		missing = append(missing, strings.Join(paths, " or "))
+	}
+	switch {
+	case image.BootMethod == "nfs":
+		require(false, "vmlinuz")
+		require(false, "initrd")
+		require(true, "iso")
+	case models.IsWindowsDistro(image.Distro):
+		if image.BCDPath != "" && image.BootSDIPath != "" {
+			require(false, filepath.Join("iso", image.BCDPath))
+			require(false, filepath.Join("iso", image.BootSDIPath))
+		}
+		wim := windowsWIMFiles(image)
+		for i := range wim {
+			wim[i] = filepath.Join("iso", wim[i])
+		}
+		require(false, wim...)
+	case !bsdboot.IsBSD(image.Distro):
+		kernel, initrd := linuxKernelFiles(image)
+		require(false, kernel)
+		require(false, initrd)
+		if image.ShimPath != "" {
+			require(false, image.ShimPath)
+		}
+	}
+	return missing
 }
 
 var architectureTokens = regexp.MustCompile(`x86[_-]64|[a-z0-9]+`)

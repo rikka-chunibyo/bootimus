@@ -73,8 +73,36 @@ func TestBootReadinessUsesClientInventoryAndManualOverrides(t *testing.T) {
 	if err := env.store.UpdateImage(filename, img); err != nil {
 		t.Fatal(err)
 	}
+	if checks = read("&mac=" + mac); len(checks) != 3 || checks[2].Label != "Boot files" ||
+		!strings.Contains(checks[2].Message, "vmlinuz, initrd, iso") {
+		t.Fatalf("missing files should be reported despite the extracted flag: %+v", checks)
+	}
+	cache := filepath.Join(dir, strings.TrimSuffix(filename, ".iso"))
+	if err := os.MkdirAll(filepath.Join(cache, "iso"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"vmlinuz", "initrd"} {
+		if err := os.WriteFile(filepath.Join(cache, name), []byte("boot"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if checks = read("&mac=" + mac); len(checks) != 3 || checks[2].Label != "Boot files" {
+		t.Errorf("empty NFS root should trigger a warning: %+v", checks)
+	}
+	if err := os.WriteFile(filepath.Join(cache, "iso", "rootfs"), []byte("content"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	if checks = read("&mac=" + mac); len(checks) != 2 {
 		t.Fatalf("ready NFS image should only report architecture and memory: %+v", checks)
+	}
+	if err := os.Truncate(filepath.Join(dir, filename), 0); err != nil {
+		t.Fatal(err)
+	}
+	if checks = read(""); len(checks) != 3 || checks[2].Label != "Image file" || checks[2].Level != "warning" {
+		t.Errorf("empty media should trigger a warning: %+v", checks)
+	}
+	if err := os.Truncate(filepath.Join(dir, filename), 6*gibibyte); err != nil {
+		t.Fatal(err)
 	}
 	img.BootMethod = "nbd"
 	if err := env.store.UpdateImage(filename, img); err != nil {
@@ -98,5 +126,26 @@ func TestBootReadinessQualifiesUnknownBootMedia(t *testing.T) {
 		if check := mb.bootMemoryCheck(image, 6*gibibyte, 2*gibibyte); check.Level != "info" {
 			t.Fatalf("unexpected RAM warning for %+v: %+v", image, check)
 		}
+	}
+}
+
+func TestExistingWindowsExtractionChecksWIMAndNamedAssets(t *testing.T) {
+	dir := t.TempDir()
+	image := &models.Image{
+		Filename: "win.iso", Distro: "windows", BootMethod: "kernel",
+		BCDPath: "boot/bcd", BootSDIPath: "boot/boot.sdi",
+	}
+	for _, file := range []string{"boot/bcd", "SOURCES/BOOT.WIM"} {
+		name := filepath.Join(dir, "win", "iso", file)
+		if err := os.MkdirAll(filepath.Dir(name), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(name, []byte("boot"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	missing := missingImageBootFiles(dir, image)
+	if len(missing) != 1 || missing[0] != "iso/boot/boot.sdi" {
+		t.Fatalf("expected only missing SDI, got %v", missing)
 	}
 }

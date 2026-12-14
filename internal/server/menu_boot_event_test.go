@@ -43,7 +43,7 @@ func TestBuildReportsEveryBootToTheServer(t *testing.T) {
 			t.Errorf("%s: boot commands do not follow the report:\n%s", scenario.name, out[reported:])
 		}
 	}
-	if count := strings.Count(out, "/boot-event?"); count != 5 {
+	if count := strings.Count(out, "/boot-event?"); count != 6 {
 		t.Errorf("expected one report per boot section, found %d:\n%s", count, out)
 	}
 }

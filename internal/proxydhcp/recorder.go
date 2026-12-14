@@ -14,6 +14,8 @@ const (
 )
 
 type Event struct {
+	Transaction         string    `json:"-"`
+	ClientIP            string    `json:"-"`
 	Sequence            uint64    `json:"-"`
 	Time                time.Time `json:"time"`
 	Port                int       `json:"port"`

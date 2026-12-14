@@ -29,6 +29,7 @@ import (
 	_ "bootimus/internal/bmc/amt"
 	_ "bootimus/internal/bmc/redfish"
 	"bootimus/internal/catalogue"
+	"bootimus/internal/deployment"
 	"bootimus/internal/diskimage"
 	"bootimus/internal/extractor"
 	"bootimus/internal/housekeeping"
@@ -794,20 +795,25 @@ func (h *Handler) SetNextBootImage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req struct {
-		MACAddress    string `json:"mac_address"`
-		ImageFilename string `json:"image_filename"`
+		MACAddress    string  `json:"mac_address"`
+		ImageFilename *string `json:"image_filename"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		h.sendJSON(w, http.StatusBadRequest, Response{Success: false, Error: "Invalid request body"})
 		return
 	}
+	if req.ImageFilename == nil {
+		h.sendJSON(w, http.StatusBadRequest, Response{Error: "Missing image_filename. Use an empty string to clear next boot."})
+		return
+	}
+	targetName := *req.ImageFilename
 
 	if req.MACAddress == "" {
 		h.sendJSON(w, http.StatusBadRequest, Response{Success: false, Error: "Missing mac_address"})
 		return
 	}
 
-	if req.ImageFilename == "" {
+	if targetName == "" {
 		if err := h.storage.ClearNextBootImage(req.MACAddress); err != nil {
 			h.sendJSON(w, http.StatusInternalServerError, Response{Success: false, Error: err.Error()})
 			return
@@ -817,8 +823,23 @@ func (h *Handler) SetNextBootImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	label := req.ImageFilename
-	if sanID, ok := models.ParseNextBootSAN(req.ImageFilename); ok {
+	client, err := h.storage.GetClient(req.MACAddress)
+	if err != nil {
+		h.sendJSON(w, http.StatusNotFound, Response{Success: false, Error: "Client not found"})
+		return
+	}
+	if err := deployment.ValidateNextBoot(h.storage, client, targetName); err != nil {
+		if !deployment.NextBootIneligible(err) {
+			log.Printf("Next boot validation failed for %s: %v", client.MACAddress, err)
+			h.sendJSON(w, http.StatusInternalServerError, Response{Error: "Could not validate next boot"})
+			return
+		}
+		h.sendJSON(w, http.StatusBadRequest, Response{Success: false, Error: err.Error()})
+		return
+	}
+
+	label := targetName
+	if sanID, ok := models.ParseNextBootSAN(targetName); ok {
 		target, err := h.storage.GetSANTarget(sanID)
 		if err != nil {
 			h.sendJSON(w, http.StatusBadRequest, Response{Success: false, Error: "SAN target not found"})
@@ -827,12 +848,12 @@ func (h *Handler) SetNextBootImage(w http.ResponseWriter, r *http.Request) {
 		label = "SAN target " + target.Name
 	}
 
-	if err := h.storage.SetNextBootImage(req.MACAddress, req.ImageFilename); err != nil {
+	if err := h.storage.SetNextBootImage(req.MACAddress, targetName); err != nil {
 		h.sendJSON(w, http.StatusInternalServerError, Response{Success: false, Error: err.Error()})
 		return
 	}
 
-	log.Printf("Admin: Set next boot image for %s to %s", req.MACAddress, req.ImageFilename)
+	log.Printf("Admin: Set next boot image for %s to %s", req.MACAddress, targetName)
 	h.sendJSON(w, http.StatusOK, Response{Success: true, Message: fmt.Sprintf("Next boot set to %s", label)})
 }
 
@@ -5511,12 +5532,17 @@ func (h *Handler) SetNextBootForClientGroup(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	var req struct {
-		ImageFilename string `json:"image_filename"`
+		ImageFilename *string `json:"image_filename"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		h.sendJSON(w, http.StatusBadRequest, Response{Success: false, Error: "Invalid request body"})
 		return
 	}
+	if req.ImageFilename == nil {
+		h.sendJSON(w, http.StatusBadRequest, Response{Error: "Missing image_filename. Use an empty string to clear next boot."})
+		return
+	}
+	targetName := *req.ImageFilename
 	group, err := h.storage.GetClientGroup(uint(id))
 	if err != nil {
 		h.sendJSON(w, http.StatusNotFound, Response{Success: false, Error: "Group not found"})
@@ -5527,30 +5553,21 @@ func (h *Handler) SetNextBootForClientGroup(w http.ResponseWriter, r *http.Reque
 		h.sendJSON(w, http.StatusInternalServerError, Response{Success: false, Error: err.Error()})
 		return
 	}
-	applied := 0
-	for _, c := range members {
-		if !c.Enabled {
-			continue
-		}
-		if req.ImageFilename == "" {
-			if err := h.storage.ClearNextBootImage(c.MACAddress); err != nil {
-				log.Printf("ClientGroup next-boot clear failed for %s: %v", c.MACAddress, err)
-				continue
-			}
-		} else {
-			if err := h.storage.SetNextBootImage(c.MACAddress, req.ImageFilename); err != nil {
-				log.Printf("ClientGroup next-boot set failed for %s: %v", c.MACAddress, err)
-				continue
-			}
-		}
-		applied++
+	result := deployment.ApplyGroupNextBoot(h.storage, members, targetName)
+	action := "Clear next boot"
+	if targetName != "" {
+		action = "Set next boot to " + targetName
 	}
-	msg := fmt.Sprintf("Cleared next-boot for %d member(s) of %s", applied, group.Name)
-	if req.ImageFilename != "" {
-		msg = fmt.Sprintf("Set next-boot=%s for %d member(s) of %s", req.ImageFilename, applied, group.Name)
-	}
+	msg := fmt.Sprintf("%s for %s. %s", action, group.Name, result.Summary())
 	log.Printf("Admin: %s", msg)
-	h.sendJSON(w, http.StatusOK, Response{Success: true, Message: msg})
+	switch {
+	case result.Failed > 0:
+		h.sendJSON(w, http.StatusInternalServerError, Response{Error: msg})
+	case result.Applied == 0 && targetName != "":
+		h.sendJSON(w, http.StatusBadRequest, Response{Error: msg})
+	default:
+		h.sendJSON(w, http.StatusOK, Response{Success: true, Message: msg})
+	}
 }
 
 func collectEnabledMACs(clients []*models.Client) []string {

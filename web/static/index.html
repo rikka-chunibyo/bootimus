@@ -1272,6 +1272,13 @@
                     <input type="search" class="toolbar-filter" id="pxe-debug-filter" placeholder="Filter by MAC, name or decision…" oninput="renderPXEDebug()">
                     <span id="pxe-debug-status" style="color: var(--text-secondary); font-size: 12px;"></span>
                 </div>
+                <form class="toolbar" onsubmit="loadPXEAttempts(event)">
+                    <label for="pxe-attempt-mac">Client MAC</label>
+                    <input id="pxe-attempt-mac" type="text" placeholder="aa:bb:cc:dd:ee:ff" list="pxe-attempt-macs" required>
+                    <datalist id="pxe-attempt-macs"></datalist>
+                    <button type="submit" class="btn">Show recent attempts</button>
+                </form>
+                <div id="pxe-attempts" class="pxe-attempts" aria-live="polite" hidden></div>
                 <div id="pxe-debug-table" style="padding: 0 12px 12px;">
                     <p style="color: var(--text-secondary); padding: 20px;">No PXE requests recorded yet.</p>
                 </div>

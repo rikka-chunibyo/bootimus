@@ -95,6 +95,11 @@ func (h *harness) menuStage(b *bootimus, mac string, uefi bool) {
 		v.serialContains("console: command not found") {
 		t.Fatalf("bundled %s loader lacks the menu console commands:\n%s", name, v.serialTail())
 	}
+	trace := b.mustAPI(http.MethodGet, "/api/clients/pxe-attempts?mac="+mac, nil)
+	observed := fmt.Sprint(trace["data"])
+	if !strings.Contains(observed, "iPXE inventory received") || !strings.Contains(observed, "Boot menu") {
+		t.Errorf("PXE attempt is missing guest stages: %s", observed)
+	}
 	if h.net.mode == networkBridge {
 		h.waitFor(h.scale(15*time.Second), name+" proxyDHCP reply recorded", func() (bool, string) {
 			return b.proxyDHCPReplied(mac)

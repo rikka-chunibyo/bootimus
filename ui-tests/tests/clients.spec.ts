@@ -20,3 +20,52 @@ test('create a client, open its detail page and preview its boot menu', async ({
   await expect(page.locator('#menu-preview-script')).toContainText('#!ipxe');
   await expect(page.locator('#menu-preview-summary')).toContainText(mac);
 });
+
+test('PXE Debug can inspect an attempt for an undiscovered client', async ({ page }) => {
+  const mac = '02:00:00:02:00:05';
+  const time = '2026-12-11T20:45:00Z';
+  await page.route('**/api/clients/pxe-attempts?*', route => {
+    expect(new URL(route.request().url()).searchParams.get('mac')).toBe(mac);
+    return route.fulfill({
+      json: { success: true, data: [{
+        id: 1, start: time,
+        last: { time, title: 'Bootloader transfer failed', status: 'failed' },
+        stages: [
+          { time, title: 'DHCP boot information sent', status: 'ok' },
+          { time, title: 'Bootloader transfer failed', detail: 'TFTP undionly.kpxe', status: 'failed' },
+        ],
+      }] },
+    });
+  });
+
+  await loginAsAdmin(page);
+  await page.locator('[data-tab="pxe-debug"]').click();
+  await page.getByLabel('Client MAC', { exact: true }).fill(mac);
+  await page.getByRole('button', { name: 'Show recent attempts' }).click();
+  const attempts = page.locator('#pxe-attempts');
+  await expect(attempts.locator('.pxe-attempt > strong').getByText('Bootloader transfer failed', { exact: true })).toBeVisible();
+  await attempts.getByText('Observed stages').click();
+  await expect(attempts.getByText('DHCP boot information sent')).toBeVisible();
+  await expect(attempts.getByText('TFTP undionly.kpxe')).toBeVisible();
+});
+
+test('empty Next Boot selection cannot clear an action or wake a client', async ({ page }) => {
+  await loginAsAdmin(page);
+  const mac = randomMAC();
+  await createClientViaUI(page, mac, `ui-empty-boot-${uniqueSuffix()}`);
+  await page.locator('#clients-table tr.row-clickable', { hasText: mac }).first().click();
+  const calls: string[] = [];
+  await page.route(/\/api\/clients\/(next-boot|wake)/, route => {
+    calls.push(route.request().url());
+    return route.fulfill({ json: { success: false } });
+  });
+  await page.locator('#client-detail-actions button', { hasText: 'Next Boot' }).click();
+  const modal = page.locator('#next-boot-modal');
+  await expect(modal).toBeVisible();
+  await modal.locator('select').selectOption([]);
+  for (const name of ['Set Next Boot', 'Set & Wake']) {
+    await modal.getByRole('button', { name, exact: true }).click();
+    await expect(page.getByText('Select an enabled boot image or SAN target first.').first()).toBeVisible();
+  }
+  expect(calls).toEqual([]);
+});

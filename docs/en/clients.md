@@ -72,7 +72,7 @@ The page shows:
 - **Activity**: counts of boots, unattended installs, disk imaging jobs and inventory submissions.
 - **Hardware**: the latest inventory with a history view that highlights values that changed between submissions.
 - **Installs**: the unattended install records with their state and messages.
-- **Timeline**: every recorded event for the client merged newest first: boot attempts, install progress, disk imaging jobs, proxyDHCP requests still held by the PXE Debug recorder and, for administrators, audit log entries about this client. **Load more** pages further back.
+- **Timeline**: every recorded event for the client merged newest first: boot attempts, install progress, disk imaging jobs, proxyDHCP requests still held by the PXE Debug recorder and, for administrators, audit log entries about this client. **Load more** pages further back. Recent **PXE attempt** entries expand to show the DHCP reply, bootloader transfer, menu delivery, and selection when Bootimus sees them. These grouped attempts are kept in memory until eviction or restart. IP-matched loader events are labeled, and a recorded selection indicates a requested boot.
 
 The timeline is also available from the API:
 
@@ -423,9 +423,11 @@ curl -H "Authorization: Bearer $TOKEN" -X POST http://localhost:8081/api/clients
 
 ### Behaviour
 
-- The boot menu is displayed as normal but with the next boot image pre-selected as default
-- If the global menu timeout is disabled (set to 0), a 10-second timeout is applied as an override
-- If the client doesn't boot before the action is consumed, the next boot clears on the first PXE request
+- Both the client and group APIs require `image_filename`. An empty string explicitly clears the action. Group clear includes disabled members so stale actions cannot run when they are enabled again.
+- Group requests report how many members were updated, skipped or failed. Setting an action fails if no member is eligible. Successful updates remain in place if another member fails.
+- An eligible Next Boot image launches immediately. Password-protected images still require authentication.
+- If an image becomes hidden, disabled, or missing after queuing, Bootimus leaves the action queued and uses the normal menu. **Preview as Client** shows why the action is blocked.
+- A queued action is cleared when Bootimus serves the corresponding boot script. That records what the server chose. The installer or OS can still fail to start.
 - Empty groups are hidden from the menu when a client has assigned images
 
 ## Previewing a Client's Boot Menu
@@ -452,7 +454,7 @@ curl -H "Authorization: Bearer $TOKEN" \
 curl -H "Authorization: Bearer $TOKEN" http://localhost:8081/api/clients/menu-preview
 ```
 
-The response data contains `mac`, `known_client`, `client_name`, `next_boot_image`, `kind` (`menu` or `install`) and `script`. Read-only users can call this endpoint.
+Read-only users can call this endpoint. The response includes `mac`, `known_client`, `script` and `kind`. Possible kinds are `menu`, `locked`, `unavailable`, `imaging` and `install`. When available, the response also includes the client name, deployment profile, disk job and visual menu. Check `next_boot_image` for the queued target or `next_boot_blocked` for the reason Bootimus cannot use it.
 
 ## Booting from iSCSI or AoE
 

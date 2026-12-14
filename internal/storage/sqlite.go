@@ -159,13 +159,16 @@ func (s *SQLiteStore) AssignImagesToClient(mac string, imageFilenames []string) 
 }
 
 func (s *SQLiteStore) SetNextBootImage(mac string, imageFilename string) error {
-	return s.db.Model(&models.Client{}).Where("mac_address = ?", mac).
-		Update("next_boot_image", imageFilename).Error
+	return writeNextBoot(s.db, mac, imageFilename)
 }
 
 func (s *SQLiteStore) ClearNextBootImage(mac string) error {
-	return s.db.Model(&models.Client{}).Where("mac_address = ?", mac).
-		Update("next_boot_image", "").Error
+	return writeNextBoot(s.db, mac, "")
+}
+
+// ConsumeNextBootImage clears only the action selected by this request.
+func (s *SQLiteStore) ConsumeNextBootImage(mac, expected string) (bool, error) {
+	return consumeNextBoot(s.db, mac, expected)
 }
 
 func (s *SQLiteStore) GetClientImages(mac string) ([]string, error) {

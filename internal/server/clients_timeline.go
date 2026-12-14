@@ -21,6 +21,7 @@ const (
 	timelineKindDisk    = "disk"
 	timelineKindDHCP    = "dhcp"
 	timelineKindAudit   = "audit"
+	timelineKindPXE     = "pxe"
 
 	timelineStatusOK      = "ok"
 	timelineStatusFailed  = "failed"
@@ -31,12 +32,13 @@ const (
 )
 
 type timelineItem struct {
-	Time      time.Time `json:"time"`
-	Kind      string    `json:"kind"`
-	Title     string    `json:"title"`
-	Detail    string    `json:"detail,omitempty"`
-	Status    string    `json:"status"`
-	SourceID  string    `json:"source_id,omitempty"`
+	Time      time.Time  `json:"time"`
+	Kind      string     `json:"kind"`
+	Title     string     `json:"title"`
+	Detail    string     `json:"detail,omitempty"`
+	Status    string     `json:"status"`
+	SourceID  string     `json:"source_id,omitempty"`
+	Stages    []pxeStage `json:"stages,omitempty"`
 	cursorKey string
 }
 
@@ -119,6 +121,14 @@ func (s *Server) clientTimeline(mac string, before timelineCursor, limit int, in
 			cursorKey: "dhcp:" + strconv.FormatUint(ev.Sequence, 10),
 		})
 	}
+	for _, attempt := range s.pxeAttempts.forClient(mac) {
+		key := "pxe:" + strconv.FormatUint(attempt.ID, 10)
+		items = append(items, timelineItem{
+			Time: attempt.Start, Kind: timelineKindPXE, Title: attempt.Last.Title, Detail: attempt.Last.Detail,
+			Status: attempt.Last.Status, Stages: attempt.Stages, SourceID: key, cursorKey: key,
+		})
+	}
+
 	if includeAudit {
 		entries, _, err := store.ListAuditLogs(storage.AuditLogFilter{Text: mac, Limit: timelineSourceLimit})
 		if err != nil {

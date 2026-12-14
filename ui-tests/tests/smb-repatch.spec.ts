@@ -64,7 +64,7 @@ for (const scenario of ['same folder', 'different folder', 'missing file', 'clea
       expect(patches).toBe(['file list unavailable', 'save rejected'].includes(scenario) ? 0 : 1);
     } finally {
       await page.unrouteAll({ behavior: 'wait' });
-      await api(page, 'DELETE', `images?filename=${filename}`);
+      await api(page, 'DELETE', `images?filename=${filename}&delete_file=true`);
       await api(page, 'DELETE', `autoinstall-files/delete?distro=${distro}&filename=${answer}`);
     }
   });

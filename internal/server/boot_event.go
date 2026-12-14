@@ -11,9 +11,14 @@ import (
 
 func (s *Server) handleBootEvent(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
-	if mac, valid := bootMAC(query.Get("mac")); valid && mac != "unknown" && s.config.Storage != nil {
-		if name, image := s.bootEventTarget(mac, query); name != "" {
-			s.recordBoot(mac, name, image, r.RemoteAddr)
+	if mac, valid := bootMAC(query.Get("mac")); valid && mac != "unknown" {
+		if query.Has("local") {
+			s.pxeAttempts.observeClient(mac, r.RemoteAddr, pxeStage{Title: "Local disk selected", Status: timelineStatusInfo, order: pxeSelection})
+		} else if s.config.Storage != nil {
+			if name, image := s.bootEventTarget(mac, query); name != "" {
+				s.pxeAttempts.observeClient(mac, r.RemoteAddr, pxeStage{Title: "Boot entry selected", Detail: name, Status: timelineStatusInfo, order: pxeSelection})
+				s.recordBoot(mac, name, image, r.RemoteAddr)
+			}
 		}
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")

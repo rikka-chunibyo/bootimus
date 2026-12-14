@@ -85,7 +85,7 @@ func (server *Server) handleBootMenuImage(writer http.ResponseWriter, request *h
 
 func (server *Server) serveBootMenuImage(writer http.ResponseWriter, mac string, image *models.Image, access bootMenuAccess) {
 	if client, err := server.config.Storage.GetClient(mac); err == nil && client.NextBootImage == image.Filename {
-		if err := server.config.Storage.ClearNextBootImage(mac); err != nil {
+		if _, err := server.config.Storage.ConsumeNextBootImage(mac, image.Filename); err != nil {
 			http.Error(writer, "Unable to confirm next boot", http.StatusServiceUnavailable)
 			return
 		}

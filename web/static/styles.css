@@ -1063,3 +1063,26 @@ body.read-only :is(.main-content, .modal) .btn:not(.read-ok):not(.modal-close):n
     outline: 2px solid var(--boot-preview-separator, #76cadd);
     outline-offset: -2px;
 }
+
+.pxe-attempts {
+    padding: 0 12px 12px;
+}
+
+.pxe-attempt {
+    border-bottom: 1px solid var(--border);
+    padding: 10px 0;
+}
+
+.pxe-attempt time,
+.pxe-stages time {
+    margin-inline-end: 0.5em;
+    color: var(--text-secondary);
+}
+
+.pxe-attempt > time {
+    margin-inline-start: 0.5em;
+}
+
+.pxe-stages summary {
+    cursor: pointer;
+}

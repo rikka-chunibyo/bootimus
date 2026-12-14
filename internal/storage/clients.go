@@ -82,3 +82,27 @@ func cleanupSoftDeletedClients(db *gorm.DB) error {
 	}
 	return nil
 }
+
+// Check the client at write time as it can change after menu or group validation.
+// Clearing remains available for disabled clients.
+func writeNextBoot(db *gorm.DB, mac, target string) error {
+	q := db.Model(&models.Client{}).Where("mac_address = ?", mac)
+	if target != "" {
+		q = q.Where("enabled = ?", true)
+	}
+	result := q.Update("next_boot_image", target)
+	if result.Error == nil && result.RowsAffected == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	return result.Error
+}
+
+func consumeNextBoot(db *gorm.DB, mac, expected string) (bool, error) {
+	if expected == "" {
+		return false, nil
+	}
+	result := db.Model(&models.Client{}).
+		Where("mac_address = ? AND enabled = ? AND next_boot_image = ?", mac, true, expected).
+		Update("next_boot_image", "")
+	return result.RowsAffected == 1, result.Error
+}

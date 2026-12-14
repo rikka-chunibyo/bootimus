@@ -71,10 +71,10 @@ func (s *Server) generateIPXEMenuWithAccess(images []models.Image, macAddress st
 			return bootProtectionUnavailable()
 		}
 	}
-	return s.generateThemedMenu(images, macAddress, nbID, nextBootSANID, access, theme)
+	return s.newMenuBuilder(images, macAddress, nbID, nextBootSANID, access, theme).Build()
 }
 
-func (s *Server) generateThemedMenu(images []models.Image, macAddress string, nbID uint, nextBootSANID uint, access bootMenuAccess, theme *models.MenuTheme) string {
+func (s *Server) newMenuBuilder(images []models.Image, macAddress string, nbID uint, nextBootSANID uint, access bootMenuAccess, theme *models.MenuTheme) *MenuBuilder {
 	var groups []*models.ImageGroup
 	var client *models.Client
 
@@ -159,7 +159,7 @@ func (s *Server) generateThemedMenu(images []models.Image, macAddress string, nb
 	}
 	mb.remoteBase, mb.remoteImages = s.remoteImages(images)
 
-	return mb.Build()
+	return mb
 }
 
 func (mb *MenuBuilder) Build() string {
@@ -234,7 +234,7 @@ func (mb *MenuBuilder) menuTimeoutMs() int {
 }
 
 func (mb *MenuBuilder) resolveDefaultItem(visibleGroups []*models.ImageGroup, ungroupedImages []models.Image) string {
-	if mb.nextBootImageID > 0 {
+	if mb.hasEnabledImage(mb.nextBootImageID) {
 		return fmt.Sprintf("iso%d", mb.nextBootImageID)
 	}
 	if mb.sanTarget != nil && (mb.nextBootSAN || mb.sanDefault) {
@@ -496,6 +496,24 @@ func (mb *MenuBuilder) imageSectionReturn(img *models.Image) string {
 	return "goto start\n"
 }
 
+func linuxKernelFiles(img *models.Image) (kernel, initrd string) {
+	kernel, initrd = img.KernelOverride, img.InitrdOverride
+	if kernel == "" {
+		kernel = "vmlinuz"
+	}
+	if initrd == "" {
+		initrd = "initrd"
+	}
+	return
+}
+
+func windowsWIMFiles(img *models.Image) []string {
+	if img.WIMPath != "" {
+		return []string{img.WIMPath}
+	}
+	return []string{"sources/boot.wim", "SOURCES/BOOT.WIM"}
+}
+
 func (mb *MenuBuilder) buildKernelBootSection(img *models.Image, encodedFilename, cacheDir string) string {
 	var sb strings.Builder
 
@@ -544,26 +562,23 @@ func (mb *MenuBuilder) buildKernelBootSection(img *models.Image, encodedFilename
 			sb.WriteString(fmt.Sprintf("initrd --name BCD %s/boot/%s/iso/%s BCD || goto failed\n", baseURL, cacheDir, encodePathSegments(img.BCDPath)))
 			sb.WriteString(fmt.Sprintf("initrd --name boot.sdi %s/boot/%s/iso/%s boot.sdi || goto failed\n", baseURL, cacheDir, encodePathSegments(img.BootSDIPath)))
 		}
-		if img.WIMPath != "" {
-			sb.WriteString(fmt.Sprintf("initrd --name boot.wim %s/boot/%s/iso/%s boot.wim\n", baseURL, cacheDir, encodePathSegments(img.WIMPath)))
-		} else {
-			sb.WriteString(fmt.Sprintf("initrd --name boot.wim %s/boot/%s/iso/sources/boot.wim boot.wim || initrd --name boot.wim %s/boot/%s/iso/SOURCES/BOOT.WIM boot.wim\n", baseURL, cacheDir, baseURL, cacheDir))
+		for i, wimPath := range windowsWIMFiles(img) {
+			if i > 0 {
+				sb.WriteString(" || ")
+			}
+			fmt.Fprintf(&sb, "initrd --name boot.wim %s/boot/%s/iso/%s boot.wim", baseURL, cacheDir, encodePathSegments(wimPath))
 		}
+		sb.WriteByte('\n')
 		sb.WriteString("boot || goto failed\n")
 
 	default:
-		kernelPath := "vmlinuz"
-		if img.KernelOverride != "" {
-			kernelPath = encodePathSegments(img.KernelOverride)
-		}
-		initrdPath := "initrd"
+		kernelPath, initrdPath := linuxKernelFiles(img)
 		initrdName := ""
 		if img.InitrdOverride != "" {
-			initrdPath = encodePathSegments(img.InitrdOverride)
 			initrdName = "--name initrd "
 		}
-		sb.WriteString(fmt.Sprintf("kernel %s/boot/%s/%s%s%s\n", baseURL, cacheDir, kernelPath, autoInstallParam, bootParams))
-		sb.WriteString(fmt.Sprintf("initrd %s%s/boot/%s/%s\n", initrdName, baseURL, cacheDir, initrdPath))
+		sb.WriteString(fmt.Sprintf("kernel %s/boot/%s/%s%s%s\n", baseURL, cacheDir, encodePathSegments(kernelPath), autoInstallParam, bootParams))
+		sb.WriteString(fmt.Sprintf("initrd %s%s/boot/%s/%s\n", initrdName, baseURL, cacheDir, encodePathSegments(initrdPath)))
 		if img.Distro == autoinstall.DistroProxmox {
 			sb.WriteString(fmt.Sprintf("initrd %s/isos/%s?mac=%s proxmox.iso\n", baseURL, encodedFilename, mb.macAddress))
 		}
@@ -734,8 +749,9 @@ func (mb *MenuBuilder) buildFooter() string {
 		sb.WriteString(":lock\nclear bootimus_password\nclear bootimus_session\nexit\n")
 	}
 
-	sb.WriteString(`:local
-clear bootimus_password
+	sb.WriteString(":local\n")
+	sb.WriteString(mb.bootEvent("local", "1"))
+	sb.WriteString(`clear bootimus_password
 clear bootimus_session
 echo Booting from local disk...
 set localboot 1

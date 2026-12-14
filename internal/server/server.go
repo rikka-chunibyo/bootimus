@@ -155,6 +155,7 @@ type Server struct {
 	tftpServer            *tftp.Server
 	proxyDHCPServer       *proxydhcp.Server
 	proxyDHCPRecorder     *proxydhcp.Recorder
+	pxeAttempts           pxeAttempts
 	bsdSelections         *bsdSelections
 	webhookNotifier       *webhook.Notifier
 	scheduler             *scheduler.Scheduler
@@ -848,7 +849,10 @@ func (s *Server) Start() error {
 			NoVendorOption:   s.config.ProxyDHCPNoVendorOption,
 			OmitVendorOption: s.proxyDHCPOmitVendorOption,
 			Bootfiles:        s.proxyDHCPBootfilesForClient,
-			Observer:         s.proxyDHCPRecorder.Record,
+			Observer: func(event proxydhcp.Event) {
+				s.proxyDHCPRecorder.Record(event)
+				s.pxeAttempts.observeDHCP(event)
+			},
 		})
 		if err != nil {
 			log.Printf("proxyDHCP: failed to construct server: %v", err)
@@ -1068,6 +1072,7 @@ func (s *Server) serveTFTPFile(filename string, rf io.ReaderFrom) (transferErr e
 	}()
 	start := time.Now()
 	defer func() {
+		s.pxeAttempts.observeLoader(remote, cleanPath, "TFTP", transferErr == nil)
 		log.Printf("TFTP DEBUG: handler exit %s file=%s elapsed=%s", remote, filename, time.Since(start))
 	}()
 	log.Printf("TFTP DEBUG: handler entry %s file=%s", remote, filename)
@@ -1265,6 +1270,9 @@ func (s *Server) startHTTPServer(listener net.Listener) error {
 				w.Header().Set("Content-Type", "application/octet-stream")
 			}
 			http.ServeFile(w, r, customPath)
+			if r.Method == http.MethodGet {
+				s.pxeAttempts.observeLoader(r.RemoteAddr, cleanPath, "HTTP request", true)
+			}
 			return
 		}
 
@@ -1272,7 +1280,10 @@ func (s *Server) startHTTPServer(listener net.Listener) error {
 		if err == nil {
 			log.Printf("HTTP: Serving embedded bootloader from set '%s': %s", resolvedSet, bootloaderFilename)
 			w.Header().Set("Content-Type", "application/octet-stream")
-			w.Write(data)
+			n, err := w.Write(data)
+			if r.Method == http.MethodGet {
+				s.pxeAttempts.observeLoader(r.RemoteAddr, cleanPath, "HTTP", err == nil && n == len(data))
+			}
 			return
 		}
 
@@ -1966,6 +1977,7 @@ func (s *Server) setupAdminInterface(mux *http.ServeMux) {
 	mux.HandleFunc("/api/clients/power", adminWrap(adminHandler.PowerClient))
 	mux.HandleFunc("/api/clients/power/status", readWrap(adminHandler.PowerStatusClient))
 	mux.HandleFunc("/api/clients/menu-preview", readWrap(s.handleMenuPreview))
+	mux.HandleFunc("/api/clients/pxe-attempts", readWrap(s.handlePXEAttempts))
 	mux.HandleFunc("/api/theme/background", readWrap(s.handleMenuBackground))
 	mux.HandleFunc("/api/disk-images", readWrap(adminHandler.DiskImages))
 	mux.HandleFunc("/api/disk-images/capture", adminWrap(adminHandler.CaptureDisk))
@@ -2107,28 +2119,19 @@ func (s *Server) executeScheduledTask(ctx context.Context, t *models.ScheduledTa
 		}
 		return "ok", fmt.Sprintf("woke %d/%d", sent, len(members))
 
-	case "next-boot":
-		image := t.ActionParam
-		applied := 0
-		for _, c := range members {
-			if !c.Enabled {
-				continue
-			}
-			if err := s.config.Storage.SetNextBootImage(c.MACAddress, image); err != nil {
-				continue
-			}
-			applied++
-		}
-		return "ok", fmt.Sprintf("set on %d/%d", applied, len(members))
-
-	case "next-boot-clear":
-		cleared := 0
-		for _, c := range members {
-			if err := s.config.Storage.ClearNextBootImage(c.MACAddress); err == nil {
-				cleared++
+	case "next-boot", "next-boot-clear":
+		target := ""
+		if t.ActionType == "next-boot" {
+			target = t.ActionParam
+			if target == "" {
+				return "failed", "next-boot requires an image or SAN target"
 			}
 		}
-		return "ok", fmt.Sprintf("cleared %d/%d", cleared, len(members))
+		result := deployment.ApplyGroupNextBoot(s.config.Storage, members, target)
+		if result.Failed > 0 || (target != "" && result.Applied == 0) {
+			return "failed", result.Summary()
+		}
+		return "ok", result.Summary()
 
 	case "power":
 		action := t.ActionParam
@@ -2273,6 +2276,8 @@ func (s *Server) handleInventoryReport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.pxeAttempts.observeClient(mac, r.RemoteAddr, pxeStage{Title: "iPXE inventory received", Detail: strings.TrimSpace(r.FormValue("platform") + " " + r.FormValue("buildarch")), Status: timelineStatusOK, order: pxeInventory})
+
 	var memBytes int64
 	if ms := r.FormValue("memsize"); ms != "" {
 		if strings.HasPrefix(ms, "0x") || strings.HasPrefix(ms, "0X") {
@@ -2345,16 +2350,17 @@ func (s *Server) handleInventoryReport(w http.ResponseWriter, r *http.Request) {
 }
 
 type bootMenuRender struct {
-	MAC           string       `json:"mac"`
-	KnownClient   bool         `json:"known_client"`
-	ClientName    string       `json:"client_name,omitempty"`
-	NextBootImage string       `json:"next_boot_image,omitempty"`
-	DiskJob       string       `json:"disk_job,omitempty"`
-	Profile       string       `json:"profile,omitempty"`
-	Kind          string       `json:"kind"`
-	Script        string       `json:"script"`
-	Menu          *menuPreview `json:"menu,omitempty"`
-	appearance    models.MenuAppearance
+	MAC             string       `json:"mac"`
+	KnownClient     bool         `json:"known_client"`
+	ClientName      string       `json:"client_name,omitempty"`
+	NextBootImage   string       `json:"next_boot_image,omitempty"`
+	NextBootBlocked string       `json:"next_boot_blocked,omitempty"`
+	DiskJob         string       `json:"disk_job,omitempty"`
+	Profile         string       `json:"profile,omitempty"`
+	Kind            string       `json:"kind"`
+	Script          string       `json:"script"`
+	Menu            *menuPreview `json:"menu,omitempty"`
+	appearance      models.MenuAppearance
 }
 
 func normaliseMenuMAC(macAddress string) string {
@@ -2454,32 +2460,6 @@ func (s *Server) renderBootMenuWithDraft(macAddress, remoteAddr string, commit b
 				}
 			}
 		}
-		if err == nil && client.NextBootImage != "" {
-			if sanID, ok := models.ParseNextBootSAN(client.NextBootImage); ok {
-				if target, tErr := s.config.Storage.GetSANTarget(sanID); tErr == nil {
-					if commit {
-						s.logAndBroadcast("Client %s: next boot action set - booting from SAN target %s", macAddress, target.Name)
-					}
-					nextBootSANID = sanID
-					result.NextBootImage = "SAN: " + target.Name
-				}
-				if commit {
-					s.config.Storage.ClearNextBootImage(macAddress)
-				}
-			} else {
-				img, imgErr := s.config.Storage.GetImage(client.NextBootImage)
-				if imgErr == nil && img.Enabled {
-					if commit {
-						s.logAndBroadcast("Client %s: next boot action set - pre-selecting %s", macAddress, img.Name)
-					}
-					nextBootImageID = img.ID
-					result.NextBootImage = img.Name
-				}
-				if commit && (imgErr != nil || img == nil || (!img.BootPasswordRequired && img.BootPasswordHash == "")) {
-					s.config.Storage.ClearNextBootImage(macAddress)
-				}
-			}
-		}
 	}
 
 	var images []models.Image
@@ -2497,8 +2477,52 @@ func (s *Server) renderBootMenuWithDraft(macAddress, remoteAddr string, commit b
 		images = convertISOsToImages(isos)
 	}
 
-	images = s.applyProfileImages(images, profileClient, profileGroup, eff)
-	result.Script = s.generateThemedMenu(images, macAddress, nextBootImageID, nextBootSANID, access, theme)
+	images = deployment.ApplyProfileImages(s.config.Storage, images, profileClient, profileGroup, eff)
+	var queued string
+	var protected bool
+	if profileClient != nil && profileClient.NextBootImage != "" {
+		queued = profileClient.NextBootImage
+		result.NextBootBlocked = "The queued image is disabled, missing, or hidden by this client's boot settings."
+		if !profileClient.Enabled {
+			result.NextBootBlocked = "The client is disabled."
+		} else if sanID, ok := models.ParseNextBootSAN(queued); ok {
+			result.NextBootBlocked = "The queued SAN target is unavailable."
+			if target, err := s.config.Storage.GetSANTarget(sanID); err == nil {
+				nextBootSANID, result.NextBootImage = sanID, "SAN: "+target.Name
+				result.NextBootBlocked = ""
+			}
+		} else {
+			for _, img := range images {
+				if img.Enabled && img.Filename == queued {
+					nextBootImageID, result.NextBootImage = img.ID, img.Name
+					protected = img.BootPasswordRequired || img.BootPasswordHash != ""
+					result.NextBootBlocked = ""
+					break
+				}
+			}
+		}
+	}
+	menu := s.newMenuBuilder(images, macAddress, nextBootImageID, nextBootSANID, access, theme)
+	if !menu.nextBootSAN && nextBootSANID != 0 {
+		result.NextBootImage = ""
+		result.NextBootBlocked = "The queued SAN target is unavailable."
+	}
+	if commit && menu.diskBoot == nil && (nextBootImageID != 0 || menu.nextBootSAN) && !protected {
+		consumed, err := s.config.Storage.ConsumeNextBootImage(macAddress, queued)
+		if err != nil || !consumed {
+			menu.nextBootImageID = 0
+			if menu.nextBootSAN {
+				menu.sanTarget, menu.sanDefault = s.resolveSANTarget(profileClient)
+				menu.nextBootSAN = false
+			}
+			result.NextBootImage = ""
+			result.NextBootBlocked = "The queued action could not be confirmed."
+		}
+	}
+	if commit && result.NextBootBlocked != "" {
+		s.logAndBroadcast("Client %s: next boot blocked: %s", macAddress, result.NextBootBlocked)
+	}
+	result.Script = menu.Build()
 	return result
 }
 
@@ -2508,6 +2532,7 @@ func (s *Server) handleIPXEMenu(w http.ResponseWriter, r *http.Request) {
 	s.logAndBroadcast("Client Connected: MAC %s (IP: %s) requesting boot menu", macAddress, r.RemoteAddr)
 
 	rendered := s.renderBootMenu(macAddress, r.RemoteAddr, true)
+	s.recordPXEMenu(macAddress, r.RemoteAddr, rendered)
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "text/plain")
 	w.Write([]byte(rendered.Script))

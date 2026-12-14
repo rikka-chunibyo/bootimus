@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"bootimus/internal/deployment"
 	"bootimus/internal/models"
 
 	"golang.org/x/crypto/bcrypt"
@@ -281,7 +282,7 @@ func (server *Server) bootImagesForClient(mac string) ([]models.Image, error) {
 	}
 	if client != nil {
 		effective, group := server.effectiveFor(client)
-		images = server.applyProfileImages(images, client, group, effective)
+		images = deployment.ApplyProfileImages(server.config.Storage, images, client, group, effective)
 	}
 	return images, nil
 }
@@ -356,6 +357,7 @@ func (server *Server) handleBootAuthentication(writer http.ResponseWriter, reque
 			session = ""
 		}
 		rendered := server.renderBootMenuWithAccess(mac, request.RemoteAddr, true, bootMenuAccess{global: true, session: session})
+		server.recordPXEMenu(mac, request.RemoteAddr, rendered)
 		fmt.Fprint(writer, rendered.Script)
 	case "image":
 		identifier, err := strconv.ParseUint(request.PostForm.Get("image"), 10, 32)

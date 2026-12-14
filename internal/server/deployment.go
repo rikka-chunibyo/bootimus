@@ -22,46 +22,6 @@ func (s *Server) effectiveFor(client *models.Client) (deployment.Effective, *mod
 	return deployment.Resolve(client, group, s.profileLookup()), group
 }
 
-func (s *Server) applyProfileImages(images []models.Image, client *models.Client, group *models.ClientGroup, eff deployment.Effective) []models.Image {
-	if client == nil || s.config.Storage == nil {
-		return images
-	}
-	if !eff.ShowPublicImages && client.ShowPublicImages {
-		explicit := map[string]bool{}
-		for _, f := range client.AllowedImages {
-			explicit[f] = true
-		}
-		if group != nil {
-			for _, f := range group.AllowedImages {
-				explicit[f] = true
-			}
-		}
-		if eff.ImageFilename != "" {
-			explicit[eff.ImageFilename] = true
-		}
-		kept := images[:0]
-		for _, img := range images {
-			if !img.Public || explicit[img.Filename] {
-				kept = append(kept, img)
-			}
-		}
-		images = kept
-	}
-	if eff.ImageFilename == "" {
-		return images
-	}
-	for _, img := range images {
-		if img.Filename == eff.ImageFilename {
-			return images
-		}
-	}
-	img, err := s.config.Storage.GetImage(eff.ImageFilename)
-	if err != nil || img == nil || !img.Enabled {
-		return images
-	}
-	return append(images, *img)
-}
-
 func (s *Server) profileInstallImageID(client *models.Client, eff deployment.Effective, images []models.Image) uint {
 	if client == nil || s.config.Storage == nil || eff.FirstBootAction != models.FirstBootActionInstall || eff.ImageFilename == "" {
 		return 0

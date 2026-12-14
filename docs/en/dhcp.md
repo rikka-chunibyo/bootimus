@@ -519,6 +519,8 @@ Before capturing packets, open **PXE Debug** in the admin sidebar. When the buil
 
 Each row also shows the source address, the relay (`giaddr`) when a DHCP relay forwarded the request, the client's architecture, the raw vendor class, whether option 43 was omitted for that client, and whether the Raspberry Pi firmware stage was detected. Discovered clients are matched to their names. **Start Live** refreshes the table every two seconds; **Clear** empties the history. The same data is available from `GET /api/proxydhcp/events`.
 
+Use **Show recent attempts** with the client's MAC to see the last observed boot stage, including for a machine that has never reached the client list. Bootloader transfers are matched by IP when possible. With external DHCP, Bootimus may only recognize the client after the first iPXE request. Recent attempts are kept in memory and cleared when Bootimus restarts.
+
 If a client never appears on this page, its broadcasts are not reaching Bootimus at all: check the interface it is bound to (`--bind-interface`), VLANs and DHCP relay configuration. If it appears with a reply but still does not boot, the firmware is not accepting the offer; see the next section.
 
 ### Address Already in Use on UDP/67

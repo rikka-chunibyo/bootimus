@@ -36,6 +36,7 @@ type Storage interface {
 	GetImagesForClient(macAddress string) ([]models.Image, error)
 	SetNextBootImage(mac string, imageFilename string) error
 	ClearNextBootImage(mac string) error
+	ConsumeNextBootImage(mac, expected string) (bool, error)
 
 	EnsureAdminUser() (username, password string, created bool, err error)
 	ResetAdminPassword() (string, error)

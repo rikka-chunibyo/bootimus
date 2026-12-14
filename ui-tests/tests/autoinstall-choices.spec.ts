@@ -63,7 +63,7 @@ test('Windows answer-file choices persist and clear in image properties', async 
     expect((await clear).ok()).toBeTruthy();
     expect((await api(page, 'GET', `images?filename=${filename}`)).auto_install_choices || []).toEqual([]);
   } finally {
-    await api(page, 'DELETE', `images?filename=${filename}`);
+    await api(page, 'DELETE', `images?filename=${filename}&delete_file=true`);
     for (const name of files) await api(page, 'DELETE', `autoinstall-files/delete?distro=windows&filename=${name}`);
   }
 });

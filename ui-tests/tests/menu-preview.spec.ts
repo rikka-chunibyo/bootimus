@@ -1,4 +1,4 @@
-import { expect, loginAsAdmin, openTab, test } from './helpers';
+import { expect, loginAsAdmin, openTab, randomMAC, test } from './helpers';
 
 test('theme drafts update the visual preview and only save on request', async ({ page }) => {
   await loginAsAdmin(page);
@@ -8,6 +8,17 @@ test('theme drafts update the visual preview and only save on request', async ({
   await expect(title).not.toHaveValue('');
   const savedTitle = await title.inputValue();
 
+  // Other tests may have uploaded public images to this shared server.
+  const mac = randomMAC();
+  const created = await page.evaluate(async mac => {
+    const response = await (window as any).authFetch('/api/clients', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mac_address: mac, show_public_images: false }),
+    });
+    return response.ok;
+  }, mac);
+  expect(created).toBe(true);
+  await page.locator('#menu-preview-mac').fill(mac);
   await page.getByRole('button', { name: 'Preview Menu', exact: true }).click();
   const preview = page.locator('#menu-preview-inline');
   await expect(preview.getByRole('heading', { name: savedTitle })).toBeVisible();
@@ -39,6 +50,9 @@ test('theme drafts update the visual preview and only save on request', async ({
 
   await settings.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(page.getByText('Theme saved successfully')).toBeVisible();
+  await page.evaluate(async mac => {
+    await (window as any).authFetch('/api/clients?mac=' + encodeURIComponent(mac), { method: 'DELETE' });
+  }, mac);
   await page.reload();
   await openTab(page, 'boot-menu');
   await expect(title).toHaveValue(changed);

@@ -1806,7 +1806,7 @@ let clientDetailTimelineItems = [];
 let clientDetailInventory = null;
 let clientDetailInventoryHistory = null;
 
-const TIMELINE_KIND_LABELS = { boot: 'Boot', install: 'Install', disk: 'Disk', dhcp: 'DHCP', audit: 'Change' };
+const TIMELINE_KIND_LABELS = { boot: 'Boot', install: 'Install', disk: 'Disk', dhcp: 'DHCP', audit: 'Change', pxe: 'PXE attempt' };
 
 function clientDetailHash(mac) {
     return '#clients/' + encodeURIComponent(mac);
@@ -2245,6 +2245,7 @@ function renderClientTimeline() {
             <div>
                 <span class="timeline-kind">${escapeHtml(TIMELINE_KIND_LABELS[it.kind] || it.kind)}</span><strong>${escapeHtml(it.title || '')}</strong>
                 ${it.detail ? `<div class="timeline-detail">${escapeHtml(it.detail)}</div>` : ''}
+                ${it.stages?.length ? renderPXEAttemptStages(it.stages) : ''}
             </div>
         </div>`).join('');
 }
@@ -2590,11 +2591,12 @@ async function showNextBoot(mac) {
 
     const select = document.getElementById('next-boot-image-select');
     await loadSANTargets(true);
-    select.innerHTML = images.map(img =>
-        `<option value="${img.filename}">${img.name}</option>`
-    ).join('') + sanTargets.map(t =>
-        `<option value="san:${t.id}">Boot from SAN: ${escapeHtml(t.name)}</option>`
-    ).join('');
+    if (document.getElementById('next-boot-mac').dataset.mac !== mac) return;
+    select.replaceChildren(
+        ...images.filter(img => img.enabled).map(img => new Option(img.name, img.filename)),
+        ...sanTargets.map(t => new Option('Boot from SAN: ' + t.name, 'san:' + t.id))
+    );
+    if (client?.next_boot_image) select.value = client.next_boot_image;
 
     const currentDiv = document.getElementById('next-boot-current');
     if (client && client.next_boot_image) {
@@ -2610,6 +2612,10 @@ async function showNextBoot(mac) {
 async function saveNextBoot() {
     const mac = document.getElementById('next-boot-mac').dataset.mac;
     const imageFilename = document.getElementById('next-boot-image-select').value;
+    if (!imageFilename) {
+        showNotification('Select an enabled boot image or SAN target first.', 'error');
+        return;
+    }
     try {
         const res = await authFetch(`${API_BASE}/clients/next-boot`, {
             method: 'POST',
@@ -2632,6 +2638,10 @@ async function saveNextBoot() {
 async function saveNextBootAndWake() {
     const mac = document.getElementById('next-boot-mac').dataset.mac;
     const imageFilename = document.getElementById('next-boot-image-select').value;
+    if (!imageFilename) {
+        showNotification('Select an enabled boot image or SAN target first.', 'error');
+        return;
+    }
     try {
         const res = await authFetch(`${API_BASE}/clients/next-boot`, {
             method: 'POST',
@@ -5027,6 +5037,9 @@ async function loadPXEDebug() {
         if (!clients || clients.length === 0) {
             try { await loadClients(); } catch (_) {}
         }
+        document.getElementById('pxe-attempt-macs').replaceChildren(
+            ...[...new Set(pxeDebugEvents.map(event => event.mac).filter(Boolean))].map(mac => new Option(mac))
+        );
         renderPXEDebug();
     } catch (err) {
         console.error('Failed to load PXE debug events:', err);
@@ -5073,6 +5086,39 @@ function renderPXEDebug() {
     }
     html += '</tbody></table></div>';
     container.innerHTML = html;
+}
+
+function renderPXEAttemptStages(stages) {
+    return `<details class="pxe-stages"><summary>Observed stages</summary><ol>${stages.map(stage =>
+        `<li><time datetime="${escapeHtml(stage.time)}">${new Date(stage.time).toLocaleTimeString()}</time>
+            <strong>${escapeHtml(stage.title)}</strong>${stage.detail ? ' · ' + escapeHtml(stage.detail) : ''}</li>`
+    ).join('')}</ol></details>`;
+}
+
+let pxeAttemptRequest = 0;
+
+async function loadPXEAttempts(event) {
+    event.preventDefault();
+    const mac = document.getElementById('pxe-attempt-mac').value.trim();
+    const target = document.getElementById('pxe-attempts');
+    const request = ++pxeAttemptRequest;
+    target.hidden = false;
+    target.textContent = 'Loading recent attempts…';
+    try {
+        const response = await authFetch(`${API_BASE}/clients/pxe-attempts?${new URLSearchParams({ mac })}`);
+        if (!response.ok) {
+            throw new Error(response.status === 400 ? 'Enter a valid client MAC address.' : 'Failed to load recent attempts.');
+        }
+        const result = await response.json();
+        if (request !== pxeAttemptRequest) return;
+        target.innerHTML = result.data.length ? result.data.map(attempt =>
+            `<div class="pxe-attempt"><strong>${escapeHtml(attempt.last.title)}</strong>
+                <time datetime="${escapeHtml(attempt.start)}">${new Date(attempt.start).toLocaleString()}</time>
+                ${renderPXEAttemptStages(attempt.stages)}</div>`
+        ).join('') : 'No recent PXE activity for this MAC.';
+    } catch (error) {
+        if (request === pxeAttemptRequest) target.textContent = error.message;
+    }
 }
 
 function startPXEDebugLive() {
@@ -7803,7 +7849,10 @@ async function showEditClientGroupModal(id) {
         }).join('');
 
         const bulkImgSel = document.getElementById('cg-bulk-nextboot-image');
-        bulkImgSel.innerHTML = '<option value="">(clear)</option>' + images.map(img => `<option value="${img.filename}">${escapeHtml(img.name)}</option>`).join('');
+        bulkImgSel.replaceChildren(
+            new Option('Select an image', ''),
+            ...images.filter(img => img.enabled).map(img => new Option(img.name, img.filename))
+        );
 
         await loadGroupSchedules(g.id);
         updateScheduleActionHint();
@@ -7860,7 +7909,8 @@ async function bulkSetNextBootClientGroup() {
             body: JSON.stringify({ image_filename: image }),
         });
         const data = await res.json();
-        showAlert(data.message || (data.success ? 'Next boot set' : 'Failed'), data.success ? 'success' : 'error');
+        showAlert(data.error || data.message || (data.success ? 'Next boot set' : 'Failed'), data.success ? 'success' : 'error');
+        await loadClients();
     } catch (err) { showAlert('Failed to set bulk next boot', 'error'); }
 }
 
@@ -7874,7 +7924,8 @@ async function bulkClearNextBootClientGroup() {
             body: JSON.stringify({ image_filename: '' }),
         });
         const data = await res.json();
-        showAlert(data.message || (data.success ? 'Cleared' : 'Failed'), data.success ? 'success' : 'error');
+        showAlert(data.error || data.message || (data.success ? 'Cleared' : 'Failed'), data.success ? 'success' : 'error');
+        await loadClients();
     } catch (err) { showAlert('Failed to clear bulk next boot', 'error'); }
 }
 
@@ -9108,9 +9159,11 @@ async function previewBootMenu(mac, inline = false, refresh = false) {
         if (request !== menuPreviewRequest) return;
         if (!data.success) throw new Error(data.error || 'Failed to render boot menu preview');
         menuPreviewData = data.data;
-        const parts = [menuPreviewData.known_client
-            ? (menuPreviewData.client_name || menuPreviewData.mac)
-            : `${menuPreviewData.mac} (unregistered)`];
+        const client = menuPreviewData.known_client
+            ? [menuPreviewData.client_name, menuPreviewData.mac].filter(Boolean).join(' · ')
+            : `${menuPreviewData.mac} (unregistered)`;
+        const parts = [client];
+        if (menuPreviewData.next_boot_blocked) parts.push(`Next boot blocked: ${menuPreviewData.next_boot_blocked}`);
         if (menuPreviewData.next_boot_image) parts.push(`Next boot: ${menuPreviewData.next_boot_image}`);
         if (menuPreviewData.disk_job) parts.push(menuPreviewData.disk_job);
         summary.textContent = parts.join(' · ');

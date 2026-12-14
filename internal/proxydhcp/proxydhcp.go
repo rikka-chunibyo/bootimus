@@ -199,10 +199,17 @@ func requestEvent(req *dhcpv4.DHCPv4) Event {
 	arch := clientArch(req)
 	ev := Event{
 		MAC:         req.ClientHWAddr.String(),
+		Transaction: fmt.Sprintf("%x", req.TransactionID[:]),
 		MessageType: req.MessageType().String(),
 		Arch:        int(arch),
 		ArchName:    arch.String(),
 		VendorClass: req.ClassIdentifier(),
+	}
+	for _, ip := range []net.IP{req.ClientIPAddr, req.RequestedIPAddress()} {
+		if ip != nil && !ip.IsUnspecified() {
+			ev.ClientIP = ip.String()
+			break
+		}
 	}
 	if gw := req.GatewayIPAddr; gw != nil && !gw.IsUnspecified() {
 		ev.Relay = gw.String()
