@@ -1964,6 +1964,7 @@ function renderClientDetailOverview(client) {
         ['Auto-install file', kvText(client.auto_install_file, 'None')],
         ['BMC', client.ipmi_host ? `${escapeHtml(client.bmc_protocol || 'redfish')} · ${escapeHtml(client.ipmi_host)}${client.ipmi_port ? ':' + client.ipmi_port : ''}` : kvText('', 'Not configured')],
         ['proxyDHCP option 43', kvText(client.proxy_dhcp_no_vendor_option ? 'Omitted' : 'Sent')],
+        ['proxyDHCP option 67', kvText(client.proxy_dhcp_no_bootfile_option ? 'Omitted' : 'Sent')],
         ['Created', kvText(client.created_at ? new Date(client.created_at).toLocaleString() : '')],
         ['Updated', kvText(client.updated_at ? new Date(client.updated_at).toLocaleString() : '')],
     ];
@@ -2315,6 +2316,7 @@ async function editClient(mac) {
             form.querySelector('[name="enabled"]').checked = currentClient.enabled || false;
             form.querySelector('[name="show_public_images"]').checked = currentClient.show_public_images !== false;
             form.querySelector('[name="proxy_dhcp_no_vendor_option"]').checked = !!currentClient.proxy_dhcp_no_vendor_option;
+            form.querySelector('[name="proxy_dhcp_no_bootfile_option"]').checked = !!currentClient.proxy_dhcp_no_bootfile_option;
 
             // BMC / Redfish
             form.querySelector('[name="bmc_protocol"]').value = currentClient.bmc_protocol || '';
@@ -2910,6 +2912,9 @@ function computeImageHealth(img) {
     if (img.boot_method === 'nfs' && !img.extracted) {
         return { reason: 'NFS boot needs extraction' };
     }
+    if (img.smb_install_enabled && img.smb_needs_repatch) {
+        return { reason: img.smb_stale_server ? 'Stale SMB address · Re-patch' : 'Re-patch SMB' };
+    }
     // Distro is known and the boot method doesn't match what the profile
     // recommends — same-distro mismatch is the strongest signal of "won't
     // boot well", e.g. Ubuntu on sanboot.
@@ -3499,19 +3504,26 @@ async function runImageAction(filename, action, startMessage, successMessage) {
     extractionProgress[filename] = { progress: 0, status: startMessage };
     syncImagesProgress(filename);
     pollImageJobs();
+    let accepted = false;
     try {
-        const res = await authFetch(`${API_BASE}/images/${action}?filename=${encodeURIComponent(filename)}`, { method: 'POST' });
+        const res = await authFetch(`${API_BASE}/images/${action}?filename=${encodeURIComponent(filename)}`, { method: 'POST', headers: { Prefer: 'respond-async' } });
         const data = await res.json();
         if (!data.success) throw new Error(data.error || 'Image operation failed');
+        if (res.status === 202 && res.headers.get('Preference-Applied') === 'respond-async') {
+            accepted = true;
+            return;
+        }
         showAlert(data.message || successMessage, 'success');
     } catch (err) {
         showAlert(err.message, 'error');
     } finally {
         pendingImageActions.delete(filename);
         imageJobsRevision++;
-        delete extractionProgress[filename];
-        syncImagesProgress(filename);
-        queueImageJobsRefresh([filename]);
+        if (!accepted) {
+            delete extractionProgress[filename];
+            syncImagesProgress(filename);
+            queueImageJobsRefresh([filename]);
+        }
         pollImageJobs();
     }
 }
@@ -3669,6 +3681,7 @@ function setupForms() {
             show_public_images: formData.get('show_public_images') === 'on',
             bootloader_set: formData.get('bootloader_set') || '',
             proxy_dhcp_no_vendor_option: formData.get('proxy_dhcp_no_vendor_option') === 'on',
+            proxy_dhcp_no_bootfile_option: formData.get('proxy_dhcp_no_bootfile_option') === 'on',
             client_group_id: groupIdRaw ? parseInt(groupIdRaw, 10) : null,
             bmc_protocol: formData.get('bmc_protocol') || '',
             ipmi_host: formData.get('ipmi_host') || '',
@@ -4645,9 +4658,10 @@ async function deleteBootloaderFile(setName, fileName) {
 // USB Images
 // Pulls the file via authFetch (Bearer token) and triggers a download.
 // Plain <a href> can't carry the auth header so direct navigation 401s.
-async function downloadUSBImage(name) {
+async function downloadUSBImage(name, path = `/usb/download?name=${encodeURIComponent(name)}`) {
     try {
-        const res = await authFetch(`${API_BASE}/usb/download?name=${encodeURIComponent(name)}`);
+        const res = await authFetch(API_BASE + path);
+        if (res.status === 400) throw new Error(await res.text());
         if (!res.ok) throw new Error('HTTP ' + res.status);
         const blob = await res.blob();
         const url = URL.createObjectURL(blob);
@@ -4657,13 +4671,49 @@ async function downloadUSBImage(name) {
         document.body.appendChild(a);
         a.click();
         a.remove();
-        URL.revokeObjectURL(url);
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        return true;
     } catch (err) {
         showNotification('Failed to download ' + name + ': ' + err.message, 'error');
+        return false;
+    }
+}
+
+async function generateBootstrap(event) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const button = form.querySelector('button');
+    if (button.disabled) return;
+    const status = document.getElementById('usb-status');
+    const params = new URLSearchParams(new FormData(form));
+    params.set('host', params.get('host').trim());
+    button.disabled = true;
+    status.textContent = 'Preparing bootimus-usb.img…';
+    try {
+        const ok = await downloadUSBImage('bootimus-usb.img', '/usb/bootstrap?' + params);
+        status.textContent = ok ? `Download started for ${params.get('host')}:${params.get('port')}.` : 'Download failed. Check the server address and port.';
+    } finally {
+        button.disabled = false;
+    }
+}
+
+async function loadUSBDefaults() {
+    const form = document.getElementById('usb-bootstrap');
+    if (form.dataset.initialized) return;
+    try {
+        const res = await authFetch(API_BASE + '/usb/bootstrap?defaults=1');
+        if (!res.ok) throw new Error();
+        const defaults = await res.json();
+        form.elements.host.value ||= defaults.host || '';
+        form.elements.port.value ||= defaults.port || 8080;
+        form.dataset.initialized = 'true';
+    } catch {
+        document.getElementById('usb-status').textContent = 'Could not load defaults. Enter the boot server and HTTP port.';
     }
 }
 
 async function loadUSBImages() {
+    loadUSBDefaults();
     try {
         const res = await authFetch(`${API_BASE}/usb`);
         const data = await res.json();
@@ -4677,21 +4727,15 @@ async function loadUSBImages() {
         let html = '<div class="table-scroll"><table><thead><tr><th>Image</th><th>Size</th><th>Type</th><th>Action</th></tr></thead><tbody>';
         for (const img of data.data) {
             const size = formatBytes(img.size);
-            const isSecureBoot = img.name.includes('secureboot');
-            const type = isSecureBoot ? 'UEFI Secure Boot' : 'BIOS / UEFI';
+            const type = img.name === 'bootimus.usb' ? 'x64 UEFI' : 'Bundled';
             html += `<tr>
                 <td>${escapeHtml(img.name)}</td>
                 <td>${size}</td>
                 <td>${type}</td>
-                <td><button type="button" class="btn btn-sm btn-primary" onclick="downloadUSBImage('${escapeHtml(img.name).replace(/'/g, "\\'")}')">Download</button></td>
+                <td><button type="button" class="btn btn-sm btn-primary read-ok" onclick="downloadUSBImage('${escapeHtml(img.name).replace(/'/g, "\\'")}')">Download</button></td>
             </tr>`;
         }
         html += '</tbody></table></div>';
-        html += `<div style="margin-top: 15px; padding: 15px; background: var(--bg-secondary); border-radius: 8px; color: var(--text-secondary); font-size: 13px;">
-            <strong style="color: var(--accent);">Writing to USB:</strong><br>
-            <code style="color: var(--text-primary);">sudo dd if=bootimus.usb of=/dev/sdX bs=4M status=progress</code><br><br>
-            Replace <code>/dev/sdX</code> with your USB device. The USB boots iPXE which uses DHCP to find bootimus automatically.
-        </div>`;
         container.innerHTML = html;
     } catch (err) {
         document.getElementById('usb-images-content').innerHTML = '<p style="color: #ef4444;">Failed to load USB images</p>';
@@ -5070,6 +5114,7 @@ function renderPXEDebug() {
         const flags = [];
         if (ev.raspberry_pi) flags.push('<span class="badge badge-info" title="Raspberry Pi firmware stage">Pi</span>');
         if (ev.vendor_option_omitted) flags.push('<span class="badge badge-warning" title="PXE vendor option 43 omitted">no opt 43</span>');
+        if (ev.bootfile_option_omitted) flags.push('<span class="badge badge-warning" title="PXE bootfile option 67 omitted">no opt 67</span>');
         if (ev.client_guid) flags.push(`<span style="color: var(--text-muted); font-size: 11px;" title="Client machine identifier">${escapeHtml(ev.client_guid)}</span>`);
         html += `<tr>
             <td style="white-space: nowrap;">${new Date(ev.time).toLocaleTimeString()}</td>
@@ -6679,7 +6724,14 @@ function updateImagePropsWarnings() {
     const currentAI = aiSel ? aiSel.value : (img.auto_install_file || '');
     const localChange = currentAI !== _imagePropsState.initialAutoInstallFile;
     const needsRepatch = img.smb_install_enabled && (img.smb_needs_repatch || localChange);
-    document.getElementById('image-props-warn-repatch').style.display = needsRepatch ? '' : 'none';
+    const warning = document.getElementById('image-props-warn-repatch');
+    warning.style.display = needsRepatch ? '' : 'none';
+    if (needsRepatch) {
+        warning.querySelector('.gw-text').textContent = img.smb_stale_server
+            ? `Windows Setup will try ${img.smb_stale_server}. Bootimus is now at ${img.smb_current_server}. Re-patch SMB before booting. No ISO extraction is needed.`
+            : localChange ? t('props.warn.repatch')
+            : 'The SMB patch is out of date. The server address or installer settings may have changed. Re-patch before booting.';
+    }
 }
 
 function navigateToSettings() {
@@ -6750,24 +6802,9 @@ function applyBootParamsWindowsLock(distro) {
     if (isWindows) redetect.style.display = 'none';
 }
 
-async function patchSmbFromProperties() {
+function patchSmbFromProperties() {
     const filename = document.getElementById('image-props-filename').value;
-    const btn = document.getElementById('image-props-patch-smb-btn');
-    btn.disabled = true;
-    btn.textContent = t('props.action.patching');
-    try {
-        const res = await authFetch(`${API_BASE}/images/patch-smb?filename=${encodeURIComponent(filename)}`, { method: 'POST' });
-        const data = await res.json();
-        if (!data.success) throw new Error(data.error || t('props.notify.patch_failed'));
-        showNotification(t('props.notify.patch_success'), 'success');
-        await loadImages();
-        refreshImagePropsIfOpenFor(filename);
-    } catch (err) {
-        showNotification(t('props.notify.patch_failed') + ': ' + err.message, 'error');
-    } finally {
-        btn.disabled = false;
-        btn.textContent = t('props.action.patch_smb');
-    }
+    return runImageAction(filename, 'patch-smb', t('props.action.patching'), t('props.notify.patch_success'));
 }
 
 async function unpatchSmbFromProperties() {
@@ -7481,6 +7518,7 @@ function exportClientsCSV() {
         'mac_address', 'name', 'description', 'enabled', 'show_public_images',
         'static', 'bootloader_set', 'client_group', 'allowed_images', 'next_boot_image',
         'proxy_dhcp_no_vendor_option',
+        'proxy_dhcp_no_bootfile_option',
     ];
     const rows = clients.map(c => [
         c.mac_address,
@@ -7494,6 +7532,7 @@ function exportClientsCSV() {
         (c.allowed_images || []).join('|'),
         c.next_boot_image || '',
         c.proxy_dhcp_no_vendor_option ? 'true' : 'false',
+        c.proxy_dhcp_no_bootfile_option ? 'true' : 'false',
     ]);
     const csv = [header, ...rows].map(r => r.map(csvEscape).join(',')).join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });

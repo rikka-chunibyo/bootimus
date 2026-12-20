@@ -1,0 +1,35 @@
+#!ipxe
+set bootimus-usb 1
+set bootimus-embed 1
+set target @TARGET@
+:network
+echo Bootimus USB - requesting a wired network address...
+dhcp || goto offline
+:connect
+echo Connecting to ${target} ...
+chain http://${target}/inventory?mac=${netX/mac}&cpu=${cpuid/0}&memsize=${memsize}&platform=${platform}&buildarch=${buildarch}&product=${product}&manufacturer=${manufacturer}&serial=${serial}&asset=${asset}&uuid=${uuid}&nic_chip=${netX/chip} || goto failed
+isset ${localboot} && goto leave ||
+goto failed
+:offline
+echo DHCP failed. Check the Ethernet cable and adapter.
+goto options
+:failed
+isset ${localboot} && goto leave ||
+echo Could not complete boot from ${target}.
+:options
+menu Bootimus USB
+item network Retry DHCP and connect
+item change Enter another Bootimus host and HTTP port
+item leave Return to firmware
+choose action || goto leave
+goto ${action}
+:change
+echo Enter host:port, for example 192.168.1.20:8080
+read alternate || goto options
+isset ${alternate} || goto options
+set target ${alternate}
+goto network
+:leave
+echo Remove the USB drive if the computer boots it again.
+sleep 2
+exit 1

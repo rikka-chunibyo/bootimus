@@ -755,6 +755,7 @@ func (mb *MenuBuilder) buildFooter() string {
 clear bootimus_session
 echo Booting from local disk...
 set localboot 1
+isset ${bootimus-usb} && exit ||
 iseq ${platform} pcbios && sanboot --no-describe --drive 0x80 ||
 exit
 

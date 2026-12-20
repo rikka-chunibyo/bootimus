@@ -160,6 +160,8 @@ Select **Apply changes** after adding or removing packs. Uploading or removing a
 
 Applying drivers requires an extracted `sources/boot.wim` and `wimtools` on the server. Bootimus rebuilds from its original WIM backup, keeps packs in separate subdirectories under `X:\drivers`, and replaces the active WIM only after a successful rebuild. Removing the last pack restores the original contents. Existing SMB startup scripts are reapplied. If an older image has no original backup, re-extract it before changing its applied drivers.
 
+If the boot server changes IP, check **Images** for **Stale SMB address**. Open the image and use **Save & Re-patch** to refresh the Windows startup script. Repeat for each affected installer. A change of address alone does not require extracting the ISO again. If Bootimus cannot read the old address or another patch setting changed, it shows a general **Re-patch SMB** warning. The check leaves your files untouched.
+
 For automatic loading, configure Windows SMB and use **Patch SMB**. The startup script loads the drivers before connecting to the installation share and passes the same directory to Windows Setup. Custom WinPE media needs its own driver-loading script; layouts without `sources/boot.wim` are not supported by this driver-management workflow.
 
 ## WinPE and Rescue Media

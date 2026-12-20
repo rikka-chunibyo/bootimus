@@ -299,8 +299,8 @@ func TestVendorOptionCanBeOmitted(t *testing.T) {
 	}
 
 	s = testServer(t)
-	s.cfg.OmitVendorOption = func(mac net.HardwareAddr) bool {
-		return mac.String() == "00:23:24:c2:9f:c8"
+	s.cfg.ClientOptions = func(mac net.HardwareAddr) ClientOptions {
+		return ClientOptions{OmitVendor: mac.String() == "00:23:24:c2:9f:c8"}
 	}
 	if hasVendorOption(s, uefi()) {
 		t.Error("option 43 should be omitted for a client that opts out")
@@ -361,5 +361,21 @@ func TestBindHintExplainsAddressInUse(t *testing.T) {
 	}
 	if hint := bindHint(syscall.EACCES, ""); !strings.Contains(hint, "CAP_NET_BIND_SERVICE") {
 		t.Fatalf("permission errors should keep the capability hint, got %q", hint)
+	}
+}
+
+func TestBootfileOptionPerClient(t *testing.T) {
+	s := testServer(t)
+	const vintage = "00:02:e3:4c:b0:48"
+	s.cfg.ClientOptions = func(mac net.HardwareAddr) ClientOptions { return ClientOptions{OmitBootfile: mac.String() == vintage} }
+	for _, mac := range []string{vintage, "00:11:22:33:44:55"} {
+		for _, kind := range []dhcpv4.MessageType{dhcpv4.MessageTypeDiscover, dhcpv4.MessageTypeRequest} {
+			req := discover(t, mac, "PXEClient:Arch:00000:UNDI:002001", dhcpv4.WithOption(dhcpv4.OptClientArch(iana.INTEL_X86PC)), dhcpv4.WithOption(dhcpv4.OptGeneric(dhcpv4.OptionClientMachineIdentifier, make([]byte, 17))))
+			req.UpdateOption(dhcpv4.OptMessageType(kind))
+			resp, ev, ok := s.evaluate(req)
+			if !ok || resp.BootFileName != DefaultBootfileBIOS || ev.BootfileOptionOmitted != (mac == vintage) || (resp.GetOneOption(dhcpv4.OptionBootfileName) == nil) != (mac == vintage) || resp.GetOneOption(dhcpv4.OptionVendorSpecificInformation) == nil {
+				t.Fatalf("bad reply for %s %v: %+v", mac, kind, ev)
+			}
+		}
 	}
 }

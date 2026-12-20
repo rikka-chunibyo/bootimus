@@ -14,26 +14,27 @@ const (
 )
 
 type Event struct {
-	Transaction         string    `json:"-"`
-	ClientIP            string    `json:"-"`
-	Sequence            uint64    `json:"-"`
-	Time                time.Time `json:"time"`
-	Port                int       `json:"port"`
-	Source              string    `json:"source"`
-	Relay               string    `json:"relay,omitempty"`
-	MAC                 string    `json:"mac"`
-	MessageType         string    `json:"message_type"`
-	Arch                int       `json:"arch"`
-	ArchName            string    `json:"arch_name"`
-	VendorClass         string    `json:"vendor_class"`
-	ClientGUID          string    `json:"client_guid,omitempty"`
-	Outcome             string    `json:"outcome"`
-	Decision            string    `json:"decision"`
-	Bootfile            string    `json:"bootfile,omitempty"`
-	ReplyType           string    `json:"reply_type,omitempty"`
-	ReplyTo             string    `json:"reply_to,omitempty"`
-	VendorOptionOmitted bool      `json:"vendor_option_omitted"`
-	RaspberryPi         bool      `json:"raspberry_pi"`
+	Transaction           string    `json:"-"`
+	ClientIP              string    `json:"-"`
+	Sequence              uint64    `json:"-"`
+	Time                  time.Time `json:"time"`
+	Port                  int       `json:"port"`
+	Source                string    `json:"source"`
+	Relay                 string    `json:"relay,omitempty"`
+	MAC                   string    `json:"mac"`
+	MessageType           string    `json:"message_type"`
+	Arch                  int       `json:"arch"`
+	ArchName              string    `json:"arch_name"`
+	VendorClass           string    `json:"vendor_class"`
+	ClientGUID            string    `json:"client_guid,omitempty"`
+	Outcome               string    `json:"outcome"`
+	Decision              string    `json:"decision"`
+	Bootfile              string    `json:"bootfile,omitempty"`
+	ReplyType             string    `json:"reply_type,omitempty"`
+	ReplyTo               string    `json:"reply_to,omitempty"`
+	VendorOptionOmitted   bool      `json:"vendor_option_omitted"`
+	BootfileOptionOmitted bool      `json:"bootfile_option_omitted"`
+	RaspberryPi           bool      `json:"raspberry_pi"`
 }
 
 type Recorder struct {

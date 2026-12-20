@@ -69,3 +69,20 @@ test('empty Next Boot selection cannot clear an action or wake a client', async 
   }
   expect(calls).toEqual([]);
 });
+
+test('legacy bootfile preference persists independently of option 43', async ({ page }) => {
+  await loginAsAdmin(page);
+  const mac = randomMAC();
+  await createClientViaUI(page, mac, `legacy-${uniqueSuffix()}`);
+  await page.locator('#clients-table tr.row-clickable', { hasText: mac }).first().click();
+  const edit = page.locator('#client-detail-actions').getByRole('button', { name: 'Edit', exact: true });
+  await edit.click();
+  const omit = page.locator('#edit-client-no-bootfile-option');
+  await expect(omit).not.toBeChecked();
+  await omit.check();
+  await page.locator('#edit-client-form button[type=submit]').click();
+  await expect(page.locator('#edit-client-modal')).toBeHidden();
+  await edit.click();
+  await expect(omit).toBeChecked();
+  await expect(page.locator('#edit-client-no-vendor-option')).not.toBeChecked();
+});

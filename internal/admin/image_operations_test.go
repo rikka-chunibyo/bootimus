@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"bootimus/internal/extractor"
 	"bootimus/internal/models"
 	"bootimus/internal/storage/storagetest"
 
@@ -189,5 +190,27 @@ func TestRecommendedSettingsDownloadsNetbootAndExposesProgress(t *testing.T) {
 	}
 	if got, err := os.ReadFile(filepath.Join(imageRoot, "vmlinuz")); err != nil || string(got) != "linux" {
 		t.Fatalf("kernel = %q, err = %v", got, err)
+	}
+}
+
+func TestBackgroundImageJobReservesBeforeReturning(t *testing.T) {
+	h := &Handler{}
+	const name = "repatch.iso"
+	release := make(chan struct{})
+	defer close(release)
+	if err := h.executeImageOperation(name, "Patching", true, func(*extractor.ProgressReporter) error {
+		<-release
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	h.extractionMu.RLock()
+	job := h.extractionStates[name].snapshot()
+	h.extractionMu.RUnlock()
+	if job.Status != "running" || job.Stage != "Patching" {
+		t.Fatalf("job not visible on acceptance: %+v", job)
+	}
+	if err := h.runImageOperation(name, "duplicate", nil); err != errImageOperationActive {
+		t.Fatalf("duplicate operation: %v", err)
 	}
 }

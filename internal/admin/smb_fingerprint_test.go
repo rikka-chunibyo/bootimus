@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"bootimus/internal/models"
@@ -82,5 +84,45 @@ func TestSMBFingerprintTracksStaticAnswersOnly(t *testing.T) {
 	image.AutoInstallScript = "<unattend>changed static</unattend>"
 	if handler.computeSMBPatchFingerprint(image) == static {
 		t.Fatal("editing the static SMB fallback did not require a re-patch")
+	}
+}
+
+func TestSMBAddressDriftAndRefresh(t *testing.T) {
+	dir := t.TempDir()
+	h := &Handler{isoDir: dir, serverAddr: "10.0.1.42"}
+	img := models.Image{Filename: "win.iso", SMBInstallEnabled: true}
+	img.SMBPatchFingerprint = h.computeSMBPatchFingerprint(&img)
+	h.serverAddr = "10.0.1.37"
+	wim := filepath.Join(dir, "win", "iso", "sources", "boot.wim")
+	if err := os.MkdirAll(filepath.Dir(wim), 0700); err != nil {
+		t.Fatal(err)
+	}
+	// Use a small script fixture in place of a multi-hundred-MiB Windows image.
+	if err := os.WriteFile(filepath.Join(dir, "wimlib-imagex"), []byte(`#!/bin/sh
+[ "$1" = extract ] && [ "$3" = 2 ] && [ "$4" = Windows/System32/startnet.cmd ] && [ "$5" = --to-stdout ] || exit 1
+cat "$2"
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	for _, host := range []string{"10.0.1.42", "10.0.1.37"} {
+		data := buildStartnetScript(host, "test", 445, 8080, img.Filename, false)
+		// A re-patch replaces the file, even when both addresses have equal length.
+		if err := os.WriteFile(wim+".new", []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(wim+".new", wim); err != nil {
+			t.Fatal(err)
+		}
+		got := img
+		h.describeSMBPatch(&got)
+		if !got.SMBNeedsRepatch || got.SMBCurrentServer != h.serverAddr || (host != h.serverAddr && got.SMBStaleServer != host) || (host == h.serverAddr && got.SMBStaleServer != "") {
+			t.Fatalf("unexpected SMB warning: %s -> %s", got.SMBStaleServer, got.SMBCurrentServer)
+		}
+	}
+	img.SMBPatchFingerprint = h.computeSMBPatchFingerprint(&img)
+	h.describeSMBPatch(&img)
+	if img.SMBNeedsRepatch || img.SMBStaleServer != "" {
+		t.Fatal("warning remained after re-patching")
 	}
 }

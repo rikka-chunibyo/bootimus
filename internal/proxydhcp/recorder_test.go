@@ -80,7 +80,7 @@ func TestEvaluateReportsIgnoredMessageType(t *testing.T) {
 
 func TestEvaluateDescribesReply(t *testing.T) {
 	s := testServer(t)
-	s.cfg.OmitVendorOption = func(net.HardwareAddr) bool { return true }
+	s.cfg.ClientOptions = func(net.HardwareAddr) ClientOptions { return ClientOptions{OmitVendor: true} }
 	guid := append([]byte{0}, []byte{0x44, 0x45, 0x44, 0x45, 0x44, 0x45, 0x44, 0x45, 0x44, 0x45, 0x44, 0x45, 0x44, 0x45, 0x44, 0x45}...)
 	req := discover(t, "00:11:22:33:44:55", "PXEClient:Arch:00007:UNDI:003016",
 		dhcpv4.WithOption(dhcpv4.OptClientArch(iana.EFI_X86_64)),

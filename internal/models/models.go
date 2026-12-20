@@ -152,7 +152,8 @@ type Client struct {
 	SANTargetID      *uint      `gorm:"index" json:"san_target_id,omitempty"`
 	BootFromSAN      bool       `gorm:"default:false" json:"boot_from_san"`
 
-	ProxyDHCPNoVendorOption bool `gorm:"default:false" json:"proxy_dhcp_no_vendor_option"`
+	ProxyDHCPNoVendorOption   bool `gorm:"default:false" json:"proxy_dhcp_no_vendor_option"`
+	ProxyDHCPNoBootfileOption bool `gorm:"default:false" json:"proxy_dhcp_no_bootfile_option"`
 
 	EnrollmentState string     `gorm:"default:'';index" json:"enrollment_state,omitempty"`
 	ClusterID       *uint      `gorm:"index" json:"cluster_id,omitempty"`
@@ -507,6 +508,8 @@ type Image struct {
 	InstallWimPath        string         `json:"install_wim_path,omitempty"`
 	SMBInstallEnabled     bool           `gorm:"default:false" json:"smb_install_enabled"`
 	SMBPatchFingerprint   string         `json:"smb_patch_fingerprint,omitempty"`
+	SMBStaleServer        string         `gorm:"-" json:"smb_stale_server,omitempty"`
+	SMBCurrentServer      string         `gorm:"-" json:"smb_current_server,omitempty"`
 	SMBNeedsRepatch       bool           `gorm:"-" json:"smb_needs_repatch"`
 	SMBUnpatchAvailable   bool           `gorm:"-" json:"smb_unpatch_available"`
 	Checksum              string         `json:"checksum,omitempty"`

@@ -180,6 +180,11 @@ var APISections = []APISection{
 		{Method: "POST", Path: "/api/bootloaders/upload", Summary: "Upload files into a bootloader set.", Body: "set, files[]", Multipart: true},
 		{Method: "DELETE", Path: "/api/bootloaders/delete", Summary: "Delete a whole set, or one file when name is given.", Params: []APIParam{{Name: "set", In: "query", Description: "Bootloader set name", Required: true}, {Name: "name", In: "query", Description: "A single file within the set"}}},
 		{Method: "POST", Path: "/api/bootloaders/select", Summary: "Set the active bootloader set.", Body: "{set}"},
+		{Method: "GET", Path: "/api/usb/bootstrap", Summary: "Download a BIOS and x64 UEFI USB image configured for the boot HTTP server.", ReadOnly: true, Params: []APIParam{
+			{Name: "host", In: "query", Description: "LAN IPv4 address or DNS hostname"},
+			{Name: "port", In: "query", Description: "Boot HTTP port"},
+			{Name: "defaults", In: "query", Description: "Set to 1 to return the configured host and port as JSON"},
+		}},
 		{Method: "GET", Path: "/api/usb", Summary: "List bundled USB boot images.", ReadOnly: true},
 		{Method: "GET", Path: "/api/usb/download", Summary: "Download a USB boot image.", Params: []APIParam{qName("USB image name")}, ReadOnly: true},
 	}},

@@ -1086,3 +1086,18 @@ body.read-only :is(.main-content, .modal) .btn:not(.read-ok):not(.modal-close):n
 .pxe-stages summary {
     cursor: pointer;
 }
+
+#usb-bootstrap {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: 12px;
+    margin: 16px 0 10px;
+}
+#usb-bootstrap label { display: grid; gap: 6px; margin: 0; min-width: 0; }
+#usb-bootstrap label:first-child { flex: 1 1 220px; max-width: 420px; }
+#usb-bootstrap input { width: 100%; min-width: 0; }
+#usb-bootstrap input[type=number] { width: 110px; }
+#usb-status:empty { display: none; }
+.usb-note, #usb-status { font-size: 13px; line-height: 1.6; color: var(--text-secondary); margin: 6px 0; }
+.usb-note strong { color: var(--text-primary); }

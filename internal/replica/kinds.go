@@ -527,6 +527,7 @@ func applyClient(dst *models.Client, src models.Client, group, san *uint) {
 	dst.AutoInstallFile = src.AutoInstallFile
 	dst.AutoInstallChoices = append(models.StringSlice(nil), src.AutoInstallChoices...)
 	dst.ProxyDHCPNoVendorOption = src.ProxyDHCPNoVendorOption
+	dst.ProxyDHCPNoBootfileOption = src.ProxyDHCPNoBootfileOption
 	dst.SANTargetID = san
 	dst.BootFromSAN = src.BootFromSAN
 }

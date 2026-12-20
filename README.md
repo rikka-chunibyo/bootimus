@@ -123,6 +123,7 @@ Docker host's LAN address before starting the stack.
 
 - **[Deployment Guide](docs/en/deployment.md)** - Docker, binary, networking, and storage
 - **[Image Management](docs/en/images.md)** - Upload ISOs, extract kernels, netboot support
+- **[USB client bootstrap](docs/en/usb-bootstrap.md)** — Generate a Legacy BIOS and x64 UEFI drive that opens this server’s boot menu over Ethernet.
 - **[USB Appliance](docs/en/appliance.md)** - Flashable Alpine+bootimus image for portable PXE servers
 - **[Admin Console](docs/en/admin.md)** - Web UI and REST API reference
 - **[DHCP Configuration](docs/en/dhcp.md)** - Configure your DHCP server

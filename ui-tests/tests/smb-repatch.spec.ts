@@ -69,3 +69,47 @@ for (const scenario of ['same folder', 'different folder', 'missing file', 'clea
     }
   });
 }
+
+test('stale SMB address appears in the image list and above the properties tabs', async ({ page }) => {
+  const image = {
+    name: 'Windows stale test', filename: 'win11-stale.iso', distro: 'windows',
+    extracted: true, boot_method: 'kernel', smb_install_enabled: true, smb_needs_repatch: true,
+    smb_stale_server: '10.0.1.42', smb_current_server: '10.0.1.37',
+  };
+  await page.route(/\/api\/images$/, route => route.fulfill({ json: { success: true, data: [image] } }));
+  await loginAsAdmin(page);
+  await openTab(page, 'images');
+  const row = page.locator('#images-table tr.row-clickable', { hasText: image.filename });
+  await expect(row).toContainText('Stale SMB address');
+  await row.click();
+  const warning = page.locator('#image-props-warn-repatch');
+  await expect(warning).toBeVisible();
+  await expect(warning).toContainText(image.smb_stale_server);
+  await expect(warning).toContainText(image.smb_current_server);
+  await expect(warning.getByRole('button')).toBeVisible();
+});
+
+test('accepted SMB rebuild stays visible across reload and clears on completion', async ({ page }) => {
+  const filename = 'windows-rebuild.iso';
+  const image = { filename, name: 'Windows rebuild', distro: 'windows', extracted: true, boot_method: 'kernel' };
+  let running = false;
+  await page.route(/\/api\/images$/, route => route.fulfill({ json: { success: true, data: [image] } }));
+  await page.route('**/api/images/jobs', route => route.fulfill({ json: { success: true, data: {
+    operations: running ? { [filename]: { status: 'running', stage: 'Rebuilding boot.wim' } } : {},
+  } } }));
+  await page.route('**/api/images/patch-smb?*', route => {
+    running = route.request().headers().prefer === 'respond-async';
+    return route.fulfill({ status: 202, headers: { 'Preference-Applied': 'respond-async' }, json: { success: true } });
+  });
+  await loginAsAdmin(page);
+  await openTab(page, 'images');
+  const row = page.locator('#images-table tr.row-clickable', { hasText: filename });
+  await row.click();
+  await page.evaluate(() => (window as any).patchSmbFromProperties());
+  await expect(row).toContainText('Rebuilding boot.wim');
+  await page.reload();
+  await openTab(page, 'images');
+  await expect(row).toContainText('Rebuilding boot.wim');
+  running = false;
+  await expect(row).not.toContainText('Rebuilding boot.wim');
+});

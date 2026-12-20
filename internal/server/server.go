@@ -482,12 +482,13 @@ func (s *Server) bootloaderSetManifest(setName string) *bootloaders.Manifest {
 	return m
 }
 
-func (s *Server) proxyDHCPOmitVendorOption(mac net.HardwareAddr) bool {
-	if s.config.Storage == nil || len(mac) == 0 {
-		return false
+func (s *Server) proxyDHCPClientOptions(mac net.HardwareAddr) proxydhcp.ClientOptions {
+	if s.config.Storage != nil && len(mac) > 0 {
+		if client, err := s.config.Storage.GetClient(mac.String()); err == nil && client != nil {
+			return proxydhcp.ClientOptions{OmitVendor: client.ProxyDHCPNoVendorOption, OmitBootfile: client.ProxyDHCPNoBootfileOption}
+		}
 	}
-	client, err := s.config.Storage.GetClient(strings.ToLower(mac.String()))
-	return err == nil && client != nil && client.ProxyDHCPNoVendorOption
+	return proxydhcp.ClientOptions{}
 }
 
 // proxyDHCPBootfiles returns the bootfile names proxyDHCP should advertise.
@@ -839,16 +840,16 @@ func (s *Server) Start() error {
 
 	if s.config.ProxyDHCPEnabled {
 		pd, err := proxydhcp.NewServer(proxydhcp.Config{
-			ServerIP:         net.ParseIP(s.config.ServerAddr),
-			ServerHTTPPort:   s.config.HTTPPort,
-			Interface:        s.config.BindInterface,
-			BootfileBIOS:     s.config.ProxyDHCPBootfileBIOS,
-			BootfileUEFI:     s.config.ProxyDHCPBootfileUEFI,
-			BootfileARM64:    s.config.ProxyDHCPBootfileARM,
-			NoBootfileption:  s.config.ProxyDHCPNoBootfileOption,
-			NoVendorOption:   s.config.ProxyDHCPNoVendorOption,
-			OmitVendorOption: s.proxyDHCPOmitVendorOption,
-			Bootfiles:        s.proxyDHCPBootfilesForClient,
+			ServerIP:        net.ParseIP(s.config.ServerAddr),
+			ServerHTTPPort:  s.config.HTTPPort,
+			Interface:       s.config.BindInterface,
+			BootfileBIOS:    s.config.ProxyDHCPBootfileBIOS,
+			BootfileUEFI:    s.config.ProxyDHCPBootfileUEFI,
+			BootfileARM64:   s.config.ProxyDHCPBootfileARM,
+			NoBootfileption: s.config.ProxyDHCPNoBootfileOption,
+			NoVendorOption:  s.config.ProxyDHCPNoVendorOption,
+			ClientOptions:   s.proxyDHCPClientOptions,
+			Bootfiles:       s.proxyDHCPBootfilesForClient,
 			Observer: func(event proxydhcp.Event) {
 				s.proxyDHCPRecorder.Record(event)
 				s.pxeAttempts.observeDHCP(event)
@@ -1037,6 +1038,14 @@ func tftpRemote(rf io.ReaderFrom) string {
 }
 
 func sanitiseTFTPFilename(name string) string {
+	// Some PXE ROMs append the next DHCP option header (97, length 17)
+	// to option 67. Only repair that exact suffix on known loader names.
+	if base, ok := strings.CutSuffix(name, "\x61\x11"); ok {
+		switch strings.TrimPrefix(base, "/") {
+		case proxydhcp.DefaultBootfileBIOS, proxydhcp.DefaultBootfileUEFI, proxydhcp.DefaultBootfileARM64:
+			return base
+		}
+	}
 	if i := strings.IndexFunc(name, func(r rune) bool {
 		return r == utf8.RuneError || r < 0x20 || r == 0x7f
 	}); i >= 0 {
@@ -2002,6 +2011,7 @@ func (s *Server) setupAdminInterface(mux *http.ServeMux) {
 		}
 	}))
 
+	mux.HandleFunc("/api/usb/bootstrap", readWrap(s.handleUSBBootstrap))
 	mux.HandleFunc("/api/usb", readWrap(adminHandler.ListUSBImages))
 	mux.HandleFunc("/api/usb/download", readWrap(adminHandler.DownloadUSBImage))
 

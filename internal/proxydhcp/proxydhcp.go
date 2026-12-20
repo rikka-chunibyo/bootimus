@@ -28,16 +28,18 @@ const (
 	httpClientClass = "HTTPClient"
 )
 
+type ClientOptions struct{ OmitVendor, OmitBootfile bool }
+
 type Config struct {
-	ServerIP         net.IP
-	ServerHTTPPort   int
-	Interface        string
-	BootfileBIOS     string
-	BootfileUEFI     string
-	BootfileARM64    string
-	NoBootfileption  bool
-	NoVendorOption   bool
-	OmitVendorOption func(mac net.HardwareAddr) bool
+	ServerIP        net.IP
+	ServerHTTPPort  int
+	Interface       string
+	BootfileBIOS    string
+	BootfileUEFI    string
+	BootfileARM64   string
+	NoBootfileption bool
+	NoVendorOption  bool
+	ClientOptions   func(mac net.HardwareAddr) ClientOptions
 	// Bootfiles, when set, is consulted on every request; any non-empty value
 	// it returns overrides the static Bootfile* fields. This lets the server
 	// switch bootloader sets at runtime without restarting proxyDHCP.
@@ -269,6 +271,10 @@ func (s *Server) evaluate(req *dhcpv4.DHCPv4) (*dhcpv4.DHCPv4, Event, bool) {
 		dhcpv4.WithOption(dhcpv4.OptServerIdentifier(s.cfg.ServerIP)),
 		dhcpv4.WithOption(dhcpv4.OptClassIdentifier(classID)),
 	}
+	var options ClientOptions
+	if classID == pxeClientClass && s.cfg.ClientOptions != nil {
+		options = s.cfg.ClientOptions(req.ClientHWAddr)
+	}
 	if classID == httpClientClass {
 		bootfile = s.httpBootURL(bootfile)
 	} else {
@@ -276,13 +282,14 @@ func (s *Server) evaluate(req *dhcpv4.DHCPv4) (*dhcpv4.DHCPv4, Event, bool) {
 		if clientArch(req) == iana.INTEL_X86PC && raspberrypi.IsRaspberryPiMAC(req.ClientHWAddr) {
 			ev.RaspberryPi = true
 			modifiers = append(modifiers, dhcpv4.WithOption(dhcpv4.OptGeneric(dhcpv4.OptionVendorSpecificInformation, []byte("Raspberry Pi Boot"))))
-		} else if !s.omitVendorOption(req.ClientHWAddr) {
+		} else if !s.cfg.NoVendorOption && !options.OmitVendor {
 			modifiers = append(modifiers, dhcpv4.WithOption(dhcpv4.OptGeneric(dhcpv4.OptionVendorSpecificInformation, pxeVendorOptions())))
 		} else {
 			ev.VendorOptionOmitted = true
 		}
 	}
-	if !s.cfg.NoBootfileption {
+	ev.BootfileOptionOmitted = s.cfg.NoBootfileption || options.OmitBootfile
+	if !ev.BootfileOptionOmitted {
 		modifiers = append(modifiers, dhcpv4.WithOption(dhcpv4.OptBootFileName(bootfile)))
 	}
 	ev.Bootfile = bootfile
@@ -302,13 +309,6 @@ func (s *Server) evaluate(req *dhcpv4.DHCPv4) (*dhcpv4.DHCPv4, Event, bool) {
 	}
 	resp.BootFileName = bootfile
 	return resp, ev, true
-}
-
-func (s *Server) omitVendorOption(mac net.HardwareAddr) bool {
-	if s.cfg.NoVendorOption {
-		return true
-	}
-	return s.cfg.OmitVendorOption != nil && s.cfg.OmitVendorOption(mac)
 }
 
 func bootClassID(vci string) (string, bool) {

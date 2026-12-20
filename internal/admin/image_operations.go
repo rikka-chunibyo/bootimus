@@ -35,12 +35,18 @@ func (s *extractionState) snapshot() imageOperationProgress {
 }
 
 func (h *Handler) runImageOperation(filename, stage string, run func(*extractor.ProgressReporter) error) error {
+	return h.executeImageOperation(filename, stage, false, run)
+}
+
+// Reserve the image and publish progress before acknowledging a background job.
+func (h *Handler) executeImageOperation(filename, stage string, background bool, run func(*extractor.ProgressReporter) error) error {
 	mu := h.bootWimLock(filename)
 	if !mu.TryLock() {
 		return errImageOperationActive
 	}
-	defer mu.Unlock()
+
 	if download := downloadMgr.Get(filename); download != nil && download.Status == "downloading" {
+		mu.Unlock()
 		return errImageDownloading
 	}
 
@@ -54,24 +60,32 @@ func (h *Handler) runImageOperation(filename, stage string, run func(*extractor.
 	h.extractionStates[filename] = state
 	h.extractionMu.Unlock()
 
-	err := run(reporter)
-	h.extractionMu.Lock()
-	if err != nil {
-		state.status, state.errMsg = "error", err.Error()
-	} else {
-		reporter.SetStage("Complete")
-		state.status = "done"
-	}
-	h.extractionMu.Unlock()
-
-	time.AfterFunc(30*time.Second, func() {
+	execute := func() error {
+		defer mu.Unlock()
+		err := run(reporter)
 		h.extractionMu.Lock()
-		if h.extractionStates[filename] == state {
-			delete(h.extractionStates, filename)
+		if err != nil {
+			state.status, state.errMsg = "error", err.Error()
+		} else {
+			reporter.SetStage("Complete")
+			state.status = "done"
 		}
 		h.extractionMu.Unlock()
-	})
-	return err
+
+		time.AfterFunc(30*time.Second, func() {
+			h.extractionMu.Lock()
+			if h.extractionStates[filename] == state {
+				delete(h.extractionStates, filename)
+			}
+			h.extractionMu.Unlock()
+		})
+		return err
+	}
+	if background {
+		go func() { _ = execute() }()
+		return nil
+	}
+	return execute()
 }
 
 func (h *Handler) sendImageOperationError(w http.ResponseWriter, err error) {

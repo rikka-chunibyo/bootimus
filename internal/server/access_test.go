@@ -60,6 +60,7 @@ var viewerReadRoutes = map[string]bool{
 	"/api/clients/effective":         true,
 	"/api/enrolment-rules":           true,
 	"/api/theme":                     true,
+	"/api/usb/bootstrap":             true,
 	"/api/usb":                       true,
 	"/api/usb/download":              true,
 	"/api/images/files":              true,

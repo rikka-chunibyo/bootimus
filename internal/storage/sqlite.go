@@ -98,7 +98,7 @@ func (s *SQLiteStore) UpdateClient(mac string, client *models.Client) error {
 	}
 	err := s.db.Model(&models.Client{}).Where("mac_address = ?", mac).
 		Select("Name", "Description", "Enabled", "ShowPublicImages", "BootloaderSet", "NativeTFTPBootFile", "Static", "ClientGroupID",
-			"BMCProtocol", "IPMIHost", "IPMIPort", "IPMIUsername", "IPMIPassword", "IPMIInsecure", "AutoInstallFile", "AutoInstallChoices", "Variables", "ProxyDHCPNoVendorOption", "SANTargetID", "BootFromSAN", "ProfileID", "UpdatedAt").
+			"BMCProtocol", "IPMIHost", "IPMIPort", "IPMIUsername", "IPMIPassword", "IPMIInsecure", "AutoInstallFile", "AutoInstallChoices", "Variables", "ProxyDHCPNoVendorOption", "ProxyDHCPNoBootfileOption", "SANTargetID", "BootFromSAN", "ProfileID", "UpdatedAt").
 		Updates(client).Error
 	return nativeTFTPWriteError(err)
 }

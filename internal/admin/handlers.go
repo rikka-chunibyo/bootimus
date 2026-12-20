@@ -72,6 +72,7 @@ type Handler struct {
 	smbPort            int
 	smbManager         *smb.Manager
 	smbRequested       bool
+	smbAddresses       smbAddressCache
 	autoInstallLib     *autoinstall.Library
 	extractionMu       sync.RWMutex
 	extractionStates   map[string]*extractionState
@@ -677,6 +678,9 @@ func (h *Handler) UpdateClient(w http.ResponseWriter, r *http.Request) {
 	if noVendor, ok := updates["proxy_dhcp_no_vendor_option"].(bool); ok {
 		client.ProxyDHCPNoVendorOption = noVendor
 	}
+	if noBootfile, ok := updates["proxy_dhcp_no_bootfile_option"].(bool); ok {
+		client.ProxyDHCPNoBootfileOption = noBootfile
+	}
 	if sanID, ok := updates["san_target_id"]; ok {
 		if sanID == nil {
 			client.SANTargetID = nil
@@ -1030,7 +1034,19 @@ func (h *Handler) ListImages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.syncFilesystemToDatabase()
+	// Avoid scanning the ISO tree while an image is being rebuilt.
+	h.extractionMu.RLock()
+	busy := false
+	for _, state := range h.extractionStates {
+		if state.status == "running" {
+			busy = true
+			break
+		}
+	}
+	h.extractionMu.RUnlock()
+	if !busy {
+		h.syncFilesystemToDatabase()
+	}
 
 	images, err := h.storage.ListImages()
 	if err != nil {
@@ -1039,12 +1055,7 @@ func (h *Handler) ListImages(w http.ResponseWriter, r *http.Request) {
 	}
 
 	for _, img := range images {
-		if img.SMBInstallEnabled {
-			img.SMBNeedsRepatch = h.computeSMBPatchFingerprint(img) != img.SMBPatchFingerprint
-		}
-		if img.SMBInstallEnabled {
-			img.SMBUnpatchAvailable = h.smbUnpatchAvailable(img.Filename)
-		}
+		h.describeSMBPatch(img)
 	}
 
 	log.Printf("ListImages returning %d images", len(images))
@@ -1072,12 +1083,7 @@ func (h *Handler) GetImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if image.SMBInstallEnabled {
-		image.SMBNeedsRepatch = h.computeSMBPatchFingerprint(image) != image.SMBPatchFingerprint
-	}
-	if image.SMBInstallEnabled {
-		image.SMBUnpatchAvailable = h.smbUnpatchAvailable(image.Filename)
-	}
+	h.describeSMBPatch(image)
 
 	h.sendJSON(w, http.StatusOK, Response{Success: true, Data: image})
 }
@@ -1788,21 +1794,29 @@ func (h *Handler) PatchImageSMB(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	mu := h.bootWimLock(filename)
-	mu.Lock()
-	ok := h.patchWindowsBootWim(filename)
-	mu.Unlock()
-	image.SMBInstallEnabled = ok
-	if ok {
-		image.SMBPatchFingerprint = h.computeSMBPatchFingerprint(image)
-	}
-	if err := h.storage.UpdateImage(filename, image); err != nil {
-		h.sendJSON(w, http.StatusInternalServerError, Response{Success: false, Error: err.Error()})
+	background := r.Header.Get("Prefer") == "respond-async"
+	err = h.executeImageOperation(filename, "Rebuilding boot.wim for SMB...", background, func(reporter *extractor.ProgressReporter) error {
+		ok := h.patchWindowsBootWim(filename)
+		reporter.SetStage("Saving SMB patch status...")
+		image.SMBInstallEnabled = ok
+		if ok {
+			image.SMBPatchFingerprint = h.computeSMBPatchFingerprint(image)
+		}
+		if err := h.storage.UpdateImage(filename, image); err != nil {
+			return err
+		}
+		if !ok {
+			return errors.New("Patch failed — see server logs")
+		}
+		return nil
+	})
+	if err != nil {
+		h.sendImageOperationError(w, err)
 		return
 	}
-
-	if !ok {
-		h.sendJSON(w, http.StatusInternalServerError, Response{Success: false, Error: "Patch failed — see server logs"})
+	if background {
+		w.Header().Set("Preference-Applied", "respond-async")
+		h.sendJSON(w, http.StatusAccepted, Response{Success: true, Message: "SMB patch started"})
 		return
 	}
 	h.sendJSON(w, http.StatusOK, Response{Success: true, Message: "boot.wim patched for SMB auto-install", Data: image})
@@ -5285,6 +5299,11 @@ func (h *Handler) ImportClientsCSV(w http.ResponseWriter, r *http.Request) {
 			client.ProxyDHCPNoVendorOption = toBool(v)
 		} else if existsErr == nil {
 			client.ProxyDHCPNoVendorOption = existing.ProxyDHCPNoVendorOption
+		}
+		if v := get(row, "proxy_dhcp_no_bootfile_option"); v != "" {
+			client.ProxyDHCPNoBootfileOption = toBool(v)
+		} else if existsErr == nil {
+			client.ProxyDHCPNoBootfileOption = existing.ProxyDHCPNoBootfileOption
 		}
 
 		if existsErr == nil {

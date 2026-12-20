@@ -1199,16 +1199,28 @@
 
             <div class="card" style="margin-top: 20px;">
                 <h2>USB Boot Images</h2>
-                <p style="color: var(--text-secondary); margin-bottom: 20px;">
-                    Download bootable USB images for machines that don't support PXE network booting.
-                    Write to a USB stick and boot from it to access the bootimus menu.
-                </p>
+                <p>Boot a wired computer straight into this server’s menu, even without firmware PXE. Installers stay on the server.</p>
+                <form id="usb-bootstrap" onsubmit="generateBootstrap(event)">
+                    <label>Boot server
+                        <input name="host" type="text" placeholder="IPv4 or DNS name" required maxlength="253" spellcheck="false" autocomplete="off">
+                    </label>
+                    <label>HTTP port
+                        <input name="port" type="number" min="1" max="65535" required placeholder="8080">
+                    </label>
+                    <button class="btn btn-primary read-ok" type="submit">Download USB image</button>
+                </form>
+                <p id="usb-status" role="status"></p>
+                <p class="usb-note">16 MiB · Legacy BIOS and x64 UEFI · Unsigned · Requires DHCP for the client IP. Use a stable server address or DNS name on a trusted network.</p>
+                <p class="usb-note">Write the .img to a spare USB drive in raw or DD mode. <strong>Writing erases the selected drive.</strong> Choose USB from the one-time boot menu. If the server moves, enter its new host and port at boot.</p>
+                <details style="margin-top: 18px;">
+                    <summary>Bundled USB images with automatic discovery</summary>
                 <div id="usb-images-content" style="padding: 0 12px 12px;">
                     <div class="loading">
                         <div class="spinner"></div>
                         Loading...
                     </div>
                 </div>
+                </details>
             </div>
         </div>
 
@@ -1477,6 +1489,13 @@
                         <label for="edit-client-no-vendor-option">Omit PXE vendor option (43) from proxyDHCP offers</label>
                     </div>
                     <small style="color: var(--text-secondary);">Some UEFI firmware (for example Intel I219-V) ignores proxyDHCP offers that carry option 43. Tick this if this machine never requests a bootfile.</small>
+                </div>
+                <div class="form-group">
+                    <div class="checkbox-group">
+                        <input type="checkbox" name="proxy_dhcp_no_bootfile_option" id="edit-client-no-bootfile-option">
+                        <label for="edit-client-no-bootfile-option">Omit PXE bootfile option (67) for this client</label>
+                    </div>
+                    <small>For older firmware that requests a garbled filename. The boot filename stays in the BOOTP file field.</small>
                 </div>
                 <div class="form-group">
                     <label>Client Group</label>
@@ -2424,6 +2443,10 @@
             </div>
             <input type="hidden" id="image-props-filename">
 
+            <div id="image-props-warn-repatch" class="guide-warning" style="display:none;">
+                <span class="gw-text">Re-patch SMB to update the Windows startup script.</span>
+                <button type="button" class="btn btn-sm btn-warning" onclick="saveAndRepatchFromProperties()" data-i18n="props.action.save_and_repatch">Save &amp; Re-patch</button>
+            </div>
             <div id="image-props-warn-extract" class="guide-warning" style="display:none;">
                 <span class="gw-text" data-i18n="props.warn.not_extracted">Not extracted yet. This OS likely won't boot reliably without extraction — kernel and initrd need to be served directly.</span>
                 <button type="button" class="btn btn-sm btn-warning" onclick="extractFromProperties()" data-i18n="props.action.extract_now">Extract now</button>
@@ -2570,10 +2593,6 @@
             </div>
 
             <div id="props-autoinstall-content" class="props-tab-content" style="display: none;">
-                <div id="image-props-warn-repatch" class="guide-warning" style="display:none;">
-                    <span class="gw-text" data-i18n="props.warn.repatch">Re-patch needed. Auto-install changed since boot.wim was last embedded — save and re-patch SMB so the change takes effect.</span>
-                    <button type="button" class="btn btn-sm btn-warning" onclick="saveAndRepatchFromProperties()" data-i18n="props.action.save_and_repatch">Save &amp; Re-patch</button>
-                </div>
                 <div class="form-group">
                     <label data-i18n="props.field.default_autoinstall">Default Auto-Install File</label>
                     <select id="image-props-autoinstall-file" class="form-control">
@@ -2814,7 +2833,7 @@
                 CSV columns: <code>mac_address</code> (required), <code>name</code>, <code>description</code>,
                 <code>enabled</code>, <code>show_public_images</code>, <code>static</code>,
                 <code>bootloader_set</code>, <code>client_group</code>, <code>allowed_images</code>
-                (pipe-separated), <code>next_boot_image</code>, <code>proxy_dhcp_no_vendor_option</code>. A header row is expected.
+                (pipe-separated), <code>next_boot_image</code>, <code>proxy_dhcp_no_vendor_option</code>, <code>proxy_dhcp_no_bootfile_option</code>. A header row is expected.
                 Existing clients (matched by MAC) are updated; unknown MACs are created.
             </p>
             <form id="import-clients-form" onsubmit="event.preventDefault(); importClientsCSV();">
