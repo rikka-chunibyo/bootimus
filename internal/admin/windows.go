@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"bootimus/internal/extractor"
 	"bootimus/internal/models"
 	"bootimus/internal/wim"
 )
@@ -19,19 +20,15 @@ func (h *Handler) RebuildBootWim(imageID uint) error {
 		return fmt.Errorf("a driver rebuild is already running for this image")
 	}
 	defer h.releaseDriverBuild(imageID)
-	return h.runDriverBuild(imageID)
-}
-
-func (h *Handler) runDriverBuild(imageID uint) (result error) {
 	image, err := h.driverImage(imageID)
 	if err != nil {
 		return err
 	}
-	mu := h.bootWimLock(image.Filename)
-	mu.Lock()
-	defer mu.Unlock()
-	// Reload after waiting for another image operation, including SMB patching.
-	image, err = h.driverImage(imageID)
+	return h.runImageOperation(image.Filename, "Applying driver packs...", func(*extractor.ProgressReporter) error { return h.runDriverBuildLocked(imageID) })
+}
+
+func (h *Handler) runDriverBuildLocked(imageID uint) (result error) {
+	image, err := h.driverImage(imageID)
 	if err != nil {
 		return err
 	}

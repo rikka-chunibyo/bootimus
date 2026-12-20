@@ -4,6 +4,7 @@ Complete guide for managing ISO images, extracting boot files, and handling spec
 
 ##  Table of Contents
 
+- [Background jobs](#background-jobs)
 - [Adding Images](#adding-images)
 - [Checksums and Update Notifications](#checksums-and-update-notifications)
 - [Unified Kernel Images (UKI)](#unified-kernel-images-uki)
@@ -16,6 +17,14 @@ Complete guide for managing ISO images, extracting boot files, and handling spec
 - [Ubuntu Desktop Optimisation](#ubuntu-desktop-optimisation)
 - [Supported Distributions](#supported-distributions)
 - [Troubleshooting](#troubleshooting)
+
+## Background jobs
+
+Expand **Image jobs** above the current page to see active transfers and queued work. You can close image properties, change tabs or reload the admin page during a server job. The server tracks progress in memory. Restarting Bootimus interrupts unfinished jobs. A browser upload needs its original tab to stay open until the transfer ends.
+
+Bootimus runs one disk-intensive job at a time in submission order. This covers extraction, recommended settings, netboot bundles, Windows SMB patching and restoration, driver rebuilds, verification, re-detection, deletion and manual scans. Two ISO downloads can run alongside the disk queue. A queued or running job reserves its image so conflicting operations return HTTP 409.
+
+API clients can send `Prefer: respond-async` to request a background operation. A 202 response acknowledges submission. Poll `GET /api/images/jobs` for queued, running, done or error states. Finished image operations remain visible for 30 seconds. Use `X-Bootimus-List: cached` with `GET /api/images` for a database listing without filesystem discovery. Use **Scan for ISOs** after copying files directly to the server.
 
 ## Adding Images
 

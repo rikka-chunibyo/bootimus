@@ -57,6 +57,18 @@ func (v *Verifier) update(filename string, fn func(p *VerifyProgress)) {
 	}
 }
 
+// Resolve records the result of fetching a checksum for a queued job.
+func (v *Verifier) Resolve(filename, expected string, err error) {
+	v.update(filename, func(p *VerifyProgress) {
+		if err != nil {
+			p.Status = "error"
+			p.Error = err.Error()
+			return
+		}
+		p.Expected = expected
+	})
+}
+
 func (v *Verifier) Run(filename, filePath, expected string, done func(actual string, verified bool)) {
 	actual, err := HashFile(filePath, func(read, total int64) {
 		v.update(filename, func(p *VerifyProgress) {

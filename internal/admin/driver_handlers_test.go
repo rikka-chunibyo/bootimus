@@ -194,8 +194,8 @@ func TestDriverAsyncRebuildFailureAndConcurrency(t *testing.T) {
 	wimPath := filepath.Join(h.isoDir, "windows/iso/sources/boot.wim")
 	os.MkdirAll(filepath.Dir(wimPath), 0755)
 	os.WriteFile(wimPath, []byte("invalid WIM for failure test"), 0644)
-	mu := h.bootWimLock(image.Filename)
-	mu.Lock()
+	release := make(chan struct{})
+	h.imageQueue.submit(1, func() { <-release })
 	request := func() *httptest.ResponseRecorder {
 		response := httptest.NewRecorder()
 		h.RebuildImageBootWim(response, httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/drivers/rebuild?imageId=%d", image.ID), nil))
@@ -203,7 +203,7 @@ func TestDriverAsyncRebuildFailureAndConcurrency(t *testing.T) {
 	}
 	first, second := request(), request()
 	state := readDriverState(t, h, image.ID)
-	mu.Unlock()
+	close(release)
 	if first.Code != http.StatusAccepted || second.Code != http.StatusConflict || state.Status != "applying" || state.CanApply {
 		t.Fatal(first.Code, second.Code, state)
 	}

@@ -456,7 +456,7 @@ function initApp() {
     loadReplicaStatus();
     loadProfileCache();
     loadClients();
-    loadImages();
+    loadImages({ discover: true });
     loadPublicFiles();
     loadLogs();
     if (!isReadOnly()) { loadUsers(); loadAPITokens(); }
@@ -2692,10 +2692,12 @@ async function clearNextBoot() {
 }
 
 // Images
-async function loadImages() {
+let imageListRevision = 0;
+async function loadImages({ discover = false } = {}) {
+    const revision = ++imageListRevision;
     try {
         const [imagesRes, filesRes, groupsRes] = await Promise.all([
-            authFetch(`${API_BASE}/images`),
+            authFetch(`${API_BASE}/images`, discover ? {} : { headers: { 'X-Bootimus-List': 'cached' } }),
             authFetch(`${API_BASE}/files`),
             authFetch(`${API_BASE}/groups`),
         ]);
@@ -2704,6 +2706,7 @@ async function loadImages() {
         const filesData = await filesRes.json();
         const groupsData = await groupsRes.json();
 
+        if (revision !== imageListRevision) return;
         if (imagesData.success) {
             images = imagesData.data || [];
 
@@ -3033,18 +3036,10 @@ async function bulkDeleteImages() {
     const filenames = Array.from(selectedImageFilenames);
     if (!filenames.length) return;
     if (!confirm(`Delete ${filenames.length} image${filenames.length === 1 ? '' : 's'}?\n\nWARNING: This will permanently delete the ISO files from disk.`)) return;
-    let success = 0, fail = 0;
-    for (const filename of filenames) {
-        try {
-            const res = await authFetch(`${API_BASE}/images?filename=${encodeURIComponent(filename)}&delete_file=true`, { method: 'DELETE' });
-            const data = await res.json();
-            if (data.success) success++; else fail++;
-        } catch (e) { fail++; }
-    }
-    showAlert(`Deleted ${success}${fail ? ', ' + fail + ' failed' : ''}`, fail ? 'error' : 'success');
     selectedImageFilenames.clear();
-    await loadImages();
-    loadStats();
+    for (const filename of filenames) {
+        await runImageAction(filename, 'delete', 'Deleting image...', 'Image deleted');
+    }
 }
 
 const DISTRO_LOGO_FALLBACK = 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" opacity="0.4"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="3"/></svg>');
@@ -3121,7 +3116,7 @@ function imageOperationsHTML(img, health = computeImageHealth(img)) {
         return `
             <div class="progress-container">
                 <div class="progress-bar">
-                    <div class="progress-fill" style="width: ${progress.progress}%"></div>
+                    <div class="progress-fill${progress.progress ? '' : ' awaiting-progress'}" style="width: ${progress.progress}%"></div>
                 </div>
                 <div class="progress-text">${escapeHtml(progress.status)}</div>
             </div>`;
@@ -3369,72 +3364,19 @@ async function togglePublic(filename, currentState) {
 async function deleteImage(filename, name) {
     if (!confirm(`Delete image ${name}?\n\nWARNING: This will permanently delete the ISO file from disk and remove it from the database.`)) return;
 
-    try {
-        const res = await authFetch(`${API_BASE}/images?filename=${encodeURIComponent(filename)}&delete_file=true`, { method: 'DELETE' });
-        const data = await res.json();
-
-        if (data.success) {
-            showAlert('Image deleted successfully', 'success');
-            loadImages();
-            loadStats();
-        } else {
-            showAlert(data.error || 'Failed to delete image', 'error');
-        }
-    } catch (err) {
-        showAlert('Failed to delete image', 'error');
-    }
+    return runImageAction(filename, 'delete', 'Deleting image...', 'Image deleted');
 }
 
-async function scanImages() {
-    try {
-        const res = await authFetch(`${API_BASE}/scan`, { method: 'POST' });
-        const data = await res.json();
-
-        if (data.success) {
-            showAlert(data.message, 'success');
-            loadImages();
-            loadStats();
-        } else {
-            showAlert(data.error || 'Scan failed', 'error');
-        }
-    } catch (err) {
-        showAlert('Failed to scan images', 'error');
-    }
+function scanImages() {
+    return runImageAction('ISO library', 'scan', 'Scanning ISO library...', 'Scan complete');
 }
 
-async function redetectFromProperties() {
-    const filename = document.getElementById('image-props-filename').value;
-    try {
-        const res = await authFetch(`${API_BASE}/images/redetect?filename=${encodeURIComponent(filename)}`, { method: 'POST' });
-        const data = await res.json();
-        if (data.success) {
-            const img = data.data;
-            document.getElementById('image-props-boot-params').value = img.boot_params || '';
-            document.getElementById('image-props-boot-params').placeholder = getDefaultBootParams(img) || 'Optional kernel parameters';
-            document.getElementById('image-props-boot-method').value = img.boot_method || 'sanboot';
-            showNotification(data.message || 'Re-detection complete', 'success');
-            loadImages();
-        } else {
-            showNotification(data.error || 'Re-detection failed', 'error');
-        }
-    } catch (err) {
-        showNotification('Re-detection failed', 'error');
-    }
+function redetectFromProperties() {
+    return redetectImage(document.getElementById('image-props-filename').value);
 }
 
-async function redetectImage(filename) {
-    try {
-        const res = await authFetch(`${API_BASE}/images/redetect?filename=${encodeURIComponent(filename)}`, { method: 'POST' });
-        const data = await res.json();
-        if (data.success) {
-            showNotification(data.message || 'Re-detection complete', 'success');
-            loadImages();
-        } else {
-            showNotification(data.error || 'Re-detection failed', 'error');
-        }
-    } catch (err) {
-        showNotification('Re-detection failed', 'error');
-    }
+function redetectImage(filename) {
+    return runImageAction(filename, 'redetect', 'Detecting boot parameters...', 'Re-detection complete');
 }
 
 function updateImagePropsProgress(filename) {
@@ -3449,14 +3391,14 @@ function updateImagePropsProgress(filename) {
     const percent = document.getElementById('image-props-progress-percent');
     const p = extractionProgress[filename];
 
-    const actionBtns = ['image-props-recommended-btn', 'image-props-extract-btn', 'image-props-patch-smb-btn', 'image-props-unpatch-smb-btn', 'image-props-netboot-btn', 'image-props-download-btn', 'image-props-delete-btn', 'image-props-save-btn'];
+    const actionBtns = ['image-props-redetect-btn', 'image-props-verify-btn', 'image-props-recommended-btn', 'image-props-extract-btn', 'image-props-patch-smb-btn', 'image-props-unpatch-smb-btn', 'image-props-netboot-btn', 'image-props-download-btn', 'image-props-delete-btn', 'image-props-save-btn'];
     const warningActions = modal.querySelectorAll('#image-props-warn-extract button, #image-props-warn-netboot button, #image-props-warn-repatch button');
     warningActions.forEach(button => { button.disabled = !!p; });
 
     if (p) {
         container.style.display = '';
         setJobProgress(fill, text, p.progress, p.status);
-        if (percent && percent.textContent !== p.progress + '%') percent.textContent = p.progress + '%';
+        if (percent) percent.textContent = p.progress ? p.progress + '%' : '';
         actionBtns.forEach(id => { const b = document.getElementById(id); if (b) b.disabled = true; });
     } else {
         container.style.display = 'none';
@@ -3497,7 +3439,7 @@ function refreshImagePropsIfOpenFor(filename) {
     showImagePropertiesModal(filename, { preserveTab: true });
 }
 
-async function runImageAction(filename, action, startMessage, successMessage) {
+async function runImageAction(filename, action, startMessage, successMessage, body) {
     if (pendingImageActions.has(filename) || extractionProgress[filename]) return;
     pendingImageActions.add(filename);
     imageJobsRevision++;
@@ -3506,11 +3448,19 @@ async function runImageAction(filename, action, startMessage, successMessage) {
     pollImageJobs();
     let accepted = false;
     try {
-        const res = await authFetch(`${API_BASE}/images/${action}?filename=${encodeURIComponent(filename)}`, { method: 'POST', headers: { Prefer: 'respond-async' } });
+        const path = action === 'delete' ? `images?filename=${encodeURIComponent(filename)}&delete_file=true`
+            : action === 'scan' ? 'scan' : `images/${action}?filename=${encodeURIComponent(filename)}`;
+        const options = { method: action === 'delete' ? 'DELETE' : 'POST', headers: { Prefer: 'respond-async' } };
+        if (body) {
+            options.headers['Content-Type'] = 'application/json';
+            options.body = JSON.stringify(body);
+        }
+        const res = await authFetch(`${API_BASE}/${path}`, options);
         const data = await res.json();
         if (!data.success) throw new Error(data.error || 'Image operation failed');
         if (res.status === 202 && res.headers.get('Preference-Applied') === 'respond-async') {
             accepted = true;
+            imageJobMessages.set(filename, successMessage);
             return;
         }
         showAlert(data.message || successMessage, 'success');
@@ -4856,6 +4806,8 @@ function setupUpload() {
             }
         });
 
+        xhr.addEventListener('loadend', renderImageActivity);
+        renderImageActivity();
         xhr.open('POST', `${API_BASE}/images/upload`);
         const token = getToken();
         if (token) xhr.setRequestHeader('Authorization', 'Bearer ' + token);
@@ -5660,6 +5612,34 @@ let imageJobsTimer;
 let imageJobsPolling = false;
 let imageJobsRefreshTimer;
 const finishedImageActions = new Set();
+const imageJobMessages = new Map();
+
+function renderImageActivity() {
+    const panel = document.getElementById('image-activity');
+    const rows = Object.entries(extractionProgress).map(([name, job]) => [name, job.status, job.progress]);
+    for (const upload of pendingUploads.values()) {
+        if (!upload.error) rows.push([upload.filename, 'Uploading · ' + upload.status, upload.progress]);
+    }
+    for (const job of imageDownloads.values()) {
+        if (job.status === 'downloading') rows.push([job.filename, downloadJobLabel(job), job.percentage]);
+    }
+    panel.hidden = !rows.length;
+    if (!rows.length) return;
+    rows.sort((a, b) => Number(a[1].startsWith('Queued')) - Number(b[1].startsWith('Queued')));
+    const [name, stage, percent] = rows[0];
+    const summary = panel.querySelector('summary');
+    const title = `Image jobs (${rows.length}) · ${name} · ${stage}${percent && !stage.includes('%') ? ' ' + Math.round(percent) + '%' : ''}`;
+    if (summary.textContent !== title) summary.textContent = title;
+    const list = panel.querySelector('div');
+    const markup = rows.map(([name, stage, percent]) => {
+        const value = Number(percent) > 0 ? `value="${Number(percent)}"` : '';
+        return `<div class="activity-item"><span>${escapeHtml(name)}</span><progress max="100" ${value} aria-label="Job progress"></progress><span>${escapeHtml(stage)}</span></div>`;
+    }).join('');
+    if (markup !== list.dataset.last) {
+        list.innerHTML = markup;
+        list.dataset.last = markup;
+    }
+}
 
 function queueImageJobsRefresh(filenames = []) {
     for (const filename of filenames) finishedImageActions.add(filename);
@@ -5669,7 +5649,11 @@ function queueImageJobsRefresh(filenames = []) {
         const finished = [...finishedImageActions];
         finishedImageActions.clear();
         await loadImages();
-        for (const filename of finished) refreshImagePropsIfOpenFor(filename);
+        loadStats();
+        for (const filename of finished) {
+            if (images.some(img => img.filename === filename)) refreshImagePropsIfOpenFor(filename);
+            else closeImagePropsIfOpenFor(filename);
+        }
     }, 150);
 }
 
@@ -5678,8 +5662,7 @@ async function pollImageJobs() {
     if (imageJobsPolling) return;
     imageJobsPolling = true;
     try {
-        const visible = document.querySelector('#images-tab.active, #image-properties-modal.active, #download-modal.active, #get-images-modal.active');
-        if (!getToken() || document.hidden || !visible) return;
+        if (!getToken() || document.hidden) return;
         const revision = imageJobsRevision;
         const response = await authFetch(`${API_BASE}/images/jobs`, { cache: 'no-store', signal: AbortSignal.timeout(10000) });
         const payload = await response.json();
@@ -5688,7 +5671,7 @@ async function pollImageJobs() {
         const operations = new Map(Object.entries(payload.data.operations || {}));
         const finished = [];
         for (const [filename, job] of operations) {
-            if (job.status !== 'running') continue;
+            if (!['running', 'queued'].includes(job.status)) continue;
             const progress = Math.round(job.percent || 0);
             const status = job.stage || 'Working...';
             const current = extractionProgress[filename];
@@ -5697,18 +5680,21 @@ async function pollImageJobs() {
             syncImagesProgress(filename);
         }
         for (const filename of Object.keys(extractionProgress)) {
-            if (pendingImageActions.has(filename) || operations.get(filename)?.status === 'running') continue;
+            if (pendingImageActions.has(filename) || ['running', 'queued'].includes(operations.get(filename)?.status)) continue;
             delete extractionProgress[filename];
             syncImagesProgress(filename);
             finished.push(filename);
             const job = operations.get(filename);
-            if (job?.status === 'error') showAlert(job.error || 'Image operation failed', 'error');
+            if (job?.status === 'error') showAlert(filename + ' · ' + (job.error || 'Image operation failed'), 'error');
+            else if (job?.status === 'done' && imageJobMessages.has(filename)) showAlert(filename + ' · ' + imageJobMessages.get(filename), 'success');
+            imageJobMessages.delete(filename);
         }
 
         const downloads = new Map((payload.data.downloads || []).map(job => [job.filename, job]));
         const downloadCompleted = [...downloads.values()].some(job =>
             job.status === 'completed' && imageDownloads.get(job.filename)?.status === 'downloading');
         imageDownloads = downloads;
+        renderImageActivity();
         renderDownloadProgress();
         if (finished.length || downloadCompleted) queueImageJobsRefresh(finished);
     } catch {
@@ -5725,12 +5711,14 @@ document.addEventListener('visibilitychange', () => {
 });
 
 function setJobProgress(fill, label, percentage, status) {
+    fill.classList.toggle('awaiting-progress', !percentage && !fill.closest('.image-download-row'));
     const width = percentage + '%';
     if (fill.style.width !== width) fill.style.width = width;
     if (label.textContent !== status) label.textContent = status;
 }
 
 function downloadJobLabel(job) {
+    if (job.queued && job.status === 'downloading') return 'Queued';
     if (job.status === 'completed') return job.verification === 'verified' ? 'Downloaded and verified' : 'Downloaded';
     if (job.status === 'error') return job.error || 'Download failed';
     if (!job.total_bytes) return job.downloaded_bytes ? formatBytes(job.downloaded_bytes) : 'Starting...';
@@ -6460,48 +6448,7 @@ async function verifyImageFromProperties() {
     const body = {};
     if (/^https?:\/\//i.test(value)) body.checksum_url = value;
     else if (value) body.sha256 = value;
-    const status = document.getElementById('image-props-checksum-status');
-    const btn = document.getElementById('image-props-verify-btn');
-    try {
-        const res = await authFetch(`${API_BASE}/images/verify?filename=${encodeURIComponent(filename)}`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(body),
-        });
-        const data = await res.json();
-        if (!data.success) {
-            showAlert(data.error || 'Verification could not start', 'error');
-            return;
-        }
-        btn.disabled = true;
-        const poll = setInterval(async () => {
-            try {
-                const pr = await authFetch(`${API_BASE}/images/verify?filename=${encodeURIComponent(filename)}`);
-                const pd = await pr.json();
-                if (!pd.success) { clearInterval(poll); btn.disabled = false; return; }
-                const p = pd.data;
-                if (p.status === 'running') {
-                    status.textContent = `Hashing… ${(p.percent || 0).toFixed(0)}%`;
-                    return;
-                }
-                clearInterval(poll);
-                btn.disabled = false;
-                if (p.status === 'completed' && p.verified) {
-                    showAlert('Checksum verified', 'success');
-                } else {
-                    showAlert(p.error || 'Checksum mismatch', 'error');
-                }
-                await loadImages();
-                const img = images.find(i => i.filename === filename);
-                if (img && document.getElementById('image-props-filename').value === filename) renderImageIntegrity(img);
-            } catch (_) {
-                clearInterval(poll);
-                btn.disabled = false;
-            }
-        }, 1000);
-    } catch (err) {
-        showAlert('Verification could not start: ' + err.message, 'error');
-    }
+    return runImageAction(filename, 'verify', 'Verifying SHA-256...', 'Checksum verified', body);
 }
 
 async function downloadNewerImage() {
@@ -6809,22 +6756,8 @@ function patchSmbFromProperties() {
 
 async function unpatchSmbFromProperties() {
     const filename = document.getElementById('image-props-filename').value;
-    const btn = document.getElementById('image-props-unpatch-smb-btn');
-    btn.disabled = true;
-    btn.textContent = t('props.action.unpatching');
-    try {
-        const res = await authFetch(`${API_BASE}/images/unpatch-smb?filename=${encodeURIComponent(filename)}`, { method: 'POST' });
-        const data = await res.json();
-        if (!data.success) throw new Error(data.error || t('props.notify.unpatch_failed'));
-        showNotification(t('props.notify.unpatch_success'), 'success');
-        await loadImages();
-        refreshImagePropsIfOpenFor(filename);
-    } catch (err) {
-        showNotification(t('props.notify.unpatch_failed') + ': ' + err.message, 'error');
-    } finally {
-        btn.disabled = false;
-        btn.textContent = t('props.action.unpatch_smb');
-    }
+    if (!confirm('Restore the original boot.wim and disable SMB installation?')) return;
+    return runImageAction(filename, 'unpatch-smb', t('props.action.unpatching'), t('props.notify.unpatch_success'));
 }
 
 function showImageBootReadiness() {

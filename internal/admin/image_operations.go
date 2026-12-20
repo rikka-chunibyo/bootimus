@@ -40,6 +40,10 @@ func (h *Handler) runImageOperation(filename, stage string, run func(*extractor.
 
 // Reserve the image and publish progress before acknowledging a background job.
 func (h *Handler) executeImageOperation(filename, stage string, background bool, run func(*extractor.ProgressReporter) error) error {
+	return h.scheduleImageOperation(filename, stage, background, nil, run)
+}
+
+func (h *Handler) scheduleImageOperation(filename, stage string, background bool, prepare func() bool, run func(*extractor.ProgressReporter) error) error {
 	mu := h.bootWimLock(filename)
 	if !mu.TryLock() {
 		return errImageOperationActive
@@ -50,9 +54,13 @@ func (h *Handler) executeImageOperation(filename, stage string, background bool,
 		return errImageDownloading
 	}
 
+	if prepare != nil && !prepare() {
+		mu.Unlock()
+		return errImageOperationActive
+	}
 	reporter := extractor.NewProgressReporter()
-	reporter.SetStage(stage)
-	state := &extractionState{reporter: reporter, status: "running"}
+	reporter.SetStage("Queued · " + stage)
+	state := &extractionState{reporter: reporter, status: "queued"}
 	h.extractionMu.Lock()
 	if h.extractionStates == nil {
 		h.extractionStates = make(map[string]*extractionState)
@@ -60,9 +68,13 @@ func (h *Handler) executeImageOperation(filename, stage string, background bool,
 	h.extractionStates[filename] = state
 	h.extractionMu.Unlock()
 
-	execute := func() error {
-		defer mu.Unlock()
-		err := run(reporter)
+	done := make(chan error, 1)
+	h.imageQueue.submit(1, func() {
+		h.extractionMu.Lock()
+		state.status = "running"
+		reporter.SetStage(stage)
+		h.extractionMu.Unlock()
+		err := runSafely(func() error { return run(reporter) })
 		h.extractionMu.Lock()
 		if err != nil {
 			state.status, state.errMsg = "error", err.Error()
@@ -79,13 +91,13 @@ func (h *Handler) executeImageOperation(filename, stage string, background bool,
 			}
 			h.extractionMu.Unlock()
 		})
-		return err
-	}
+		mu.Unlock()
+		done <- err
+	})
 	if background {
-		go func() { _ = execute() }()
 		return nil
 	}
-	return execute()
+	return <-done
 }
 
 func (h *Handler) sendImageOperationError(w http.ResponseWriter, err error) {
@@ -104,7 +116,13 @@ func (h *Handler) ImageJobs(w http.ResponseWriter, r *http.Request) {
 	h.extractionMu.RLock()
 	operations := make(map[string]imageOperationProgress, len(h.extractionStates))
 	for filename, state := range h.extractionStates {
-		operations[filename] = state.snapshot()
+		snapshot := state.snapshot()
+		if snapshot.Status == "running" && h.verifier != nil {
+			if v := h.verifier.Get(filename); v != nil && v.Status == "running" {
+				snapshot.Percent = v.Percent
+			}
+		}
+		operations[filename] = snapshot
 	}
 	h.extractionMu.RUnlock()
 	h.sendJSON(w, http.StatusOK, Response{Success: true, Data: map[string]any{
@@ -133,11 +151,9 @@ func (h *Handler) ApplyRecommendedSettings(w http.ResponseWriter, r *http.Reques
 		h.sendJSON(w, http.StatusBadRequest, Response{Success: false, Error: err.Error()})
 		return
 	}
-	err = h.runImageOperation(filename, "Applying recommended boot settings...", func(reporter *extractor.ProgressReporter) error {
+	if !h.imageRequest(w, r, filename, "Applying recommended boot settings...", func(reporter *extractor.ProgressReporter) error {
 		return h.applyRecommendedSettings(image, method, reporter)
-	})
-	if err != nil {
-		h.sendImageOperationError(w, err)
+	}) {
 		return
 	}
 	h.sendJSON(w, http.StatusOK, Response{Success: true, Message: fmt.Sprintf("Recommended settings applied (%s)", method), Data: image})

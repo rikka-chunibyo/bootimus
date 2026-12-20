@@ -1101,3 +1101,35 @@ body.read-only :is(.main-content, .modal) .btn:not(.read-ok):not(.modal-close):n
 #usb-status:empty { display: none; }
 .usb-note, #usb-status { font-size: 13px; line-height: 1.6; color: var(--text-secondary); margin: 6px 0; }
 .usb-note strong { color: var(--text-primary); }
+
+#image-activity {
+    flex: none;
+    min-width: 0;
+    background: var(--bg-secondary);
+    border-bottom: 1px solid var(--border);
+    font-size: 13px;
+}
+#image-activity summary {
+    padding: 9px 18px;
+    color: var(--text-primary);
+    cursor: pointer;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+#image-activity > div { max-height: 24vh; overflow: auto; }
+.activity-item {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(60px, 20%) minmax(0, 1fr);
+    align-items: center;
+    gap: 12px;
+    padding: 6px 18px;
+    color: var(--text-secondary);
+    overflow-wrap: anywhere;
+}
+.activity-item progress { width: 100%; accent-color: var(--accent); }
+.progress-fill.awaiting-progress { width: 30% !important; opacity: .75; }
+@media (prefers-reduced-motion: no-preference) {
+    .progress-fill.awaiting-progress { animation: job-progress 1.6s ease-in-out infinite alternate; }
+}
+@keyframes job-progress { to { transform: translateX(233%); } }

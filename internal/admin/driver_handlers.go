@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"bootimus/internal/extractor"
 	"bootimus/internal/models"
 )
 
@@ -204,11 +205,14 @@ func (h *Handler) RebuildImageBootWim(w http.ResponseWriter, r *http.Request) {
 		h.sendJSON(w, http.StatusConflict, Response{Error: "A driver rebuild is already running"})
 		return
 	}
-	go func() {
+	err = h.executeImageOperation(image.Filename, "Applying driver packs...", true, func(*extractor.ProgressReporter) error {
 		defer h.releaseDriverBuild(image.ID)
-		if err := h.runDriverBuild(image.ID); err != nil {
-			log.Printf("Driver rebuild for %s failed: %v", image.Filename, err)
-		}
-	}()
+		return h.runDriverBuildLocked(image.ID)
+	})
+	if err != nil {
+		h.releaseDriverBuild(image.ID)
+		h.sendImageOperationError(w, err)
+		return
+	}
 	h.sendJSON(w, http.StatusAccepted, Response{Success: true, Message: "Applying driver changes", Data: map[string]string{"status": "applying", "status_url": fmt.Sprintf("/api/drivers/status?imageId=%d", image.ID)}})
 }

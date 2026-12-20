@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"bootimus/internal/extractor"
 	"bootimus/internal/models"
@@ -51,7 +52,7 @@ func (h *Handler) DownloadNetboot(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var filesExtracted int
-	err = h.runImageOperation(filename, "Downloading netboot files...", func(_ *extractor.ProgressReporter) error {
+	if !h.imageRequest(w, r, filename, "Downloading netboot files...", func(_ *extractor.ProgressReporter) error {
 		var err error
 		filesExtracted, err = h.downloadNetbootFiles(filename, image)
 		if err != nil {
@@ -59,12 +60,9 @@ func (h *Handler) DownloadNetboot(w http.ResponseWriter, r *http.Request) {
 		}
 		image.NetbootAvailable = true
 		return h.storage.UpdateImage(filename, image)
-	})
-	if err != nil {
-		h.sendImageOperationError(w, err)
+	}) {
 		return
 	}
-
 	h.sendJSON(w, http.StatusOK, Response{
 		Success: true,
 		Message: fmt.Sprintf("Netboot files downloaded and extracted successfully (%d files)", filesExtracted),
@@ -86,7 +84,8 @@ func (h *Handler) downloadNetbootFiles(filename string, image *models.Image) (in
 
 	log.Printf("Downloading netboot tarball from: %s", image.NetbootURL)
 
-	resp, err := http.Get(image.NetbootURL)
+	client := http.Client{Timeout: 15 * time.Minute}
+	resp, err := client.Get(image.NetbootURL)
 	if err != nil {
 		return 0, fmt.Errorf("Failed to download netboot tarball: %w", err)
 	}

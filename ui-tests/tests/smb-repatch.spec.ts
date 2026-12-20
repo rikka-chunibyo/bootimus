@@ -113,3 +113,31 @@ test('accepted SMB rebuild stays visible across reload and clears on completion'
   running = false;
   await expect(row).not.toContainText('Rebuilding boot.wim');
 });
+
+test('queued work is visible on other tabs, survives refresh and finishes without a full scan', async ({ page }) => {
+  const filename = 'queue-test.iso';
+  let state = 'queued';
+  const image = { filename, name: 'Queue test', distro: 'ubuntu', boot_method: 'kernel' };
+  await page.route(/\/api\/images$/, route => route.fulfill({ json: { success: true, data: [image] } }));
+  await page.route('**/api/images/jobs', route => route.fulfill({ json: { success: true, data: { operations: {
+    [filename]: { status: state, stage: state === 'queued' ? 'Queued · Scanning ISO' : 'Extracting', percent: 38 },
+  } } } }));
+  await loginAsAdmin(page);
+  const activity = page.locator('#image-activity');
+  await expect(activity).toContainText('Queued');
+  await openTab(page, 'images');
+  await page.locator('#images-table tr.row-clickable', { hasText: filename }).click();
+  await expect(page.locator('#image-props-recommended-btn')).toBeDisabled();
+  await page.locator('#image-properties-modal').getByRole('button', { name: 'Cancel', exact: true }).click();
+  await openTab(page, 'clients');
+  await page.reload();
+  await openTab(page, 'clients');
+  await expect(activity).toContainText(filename);
+  state = 'running';
+  await expect(activity.locator('summary')).toContainText('38%');
+  const refreshed = page.waitForRequest(req => req.url().endsWith('/api/images') && req.headers()['x-bootimus-list'] === 'cached');
+  state = 'done';
+  await refreshed;
+  await expect(activity).toBeHidden();
+  await expect(page.locator('#clients-tab')).toHaveClass(/active/);
+});

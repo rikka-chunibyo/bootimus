@@ -74,6 +74,8 @@ type Handler struct {
 	smbRequested       bool
 	smbAddresses       smbAddressCache
 	autoInstallLib     *autoinstall.Library
+	imageQueue         jobQueue
+	transferQueue      jobQueue
 	extractionMu       sync.RWMutex
 	extractionStates   map[string]*extractionState
 	bootWimLocksMu     sync.Mutex
@@ -1038,13 +1040,13 @@ func (h *Handler) ListImages(w http.ResponseWriter, r *http.Request) {
 	h.extractionMu.RLock()
 	busy := false
 	for _, state := range h.extractionStates {
-		if state.status == "running" {
+		if state.status == "running" || state.status == "queued" {
 			busy = true
 			break
 		}
 	}
 	h.extractionMu.RUnlock()
-	if !busy {
+	if !busy && r.Header.Get("X-Bootimus-List") != "cached" {
 		h.syncFilesystemToDatabase()
 	}
 
@@ -1058,10 +1060,6 @@ func (h *Handler) ListImages(w http.ResponseWriter, r *http.Request) {
 		h.describeSMBPatch(img)
 	}
 
-	log.Printf("ListImages returning %d images", len(images))
-	for i, img := range images {
-		log.Printf("  [%d] %s (filename: %s, size: %d)", i, img.Name, img.Filename, img.Size)
-	}
 	h.sendJSON(w, http.StatusOK, Response{Success: true, Data: images})
 }
 
@@ -1100,6 +1098,12 @@ func (h *Handler) UpdateImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	mu := h.bootWimLock(filename)
+	if !mu.TryLock() {
+		h.sendImageOperationError(w, errImageOperationActive)
+		return
+	}
+	defer mu.Unlock()
 	var updates map[string]interface{}
 	if err := json.NewDecoder(r.Body).Decode(&updates); err != nil {
 		h.sendJSON(w, http.StatusBadRequest, Response{Success: false, Error: "Invalid request body"})
@@ -1323,41 +1327,48 @@ func (h *Handler) DeleteImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if deleteFile {
-		filePath := filepath.Join(h.isoDir, filename)
-		if err := os.Remove(filePath); err != nil {
-			log.Printf("Failed to delete file %s: %v", filePath, err)
-		} else {
-			log.Printf("Deleted ISO file: %s", filename)
-		}
-
-		isoBase := strings.TrimSuffix(filename, filepath.Ext(filename))
-		extractedDir := filepath.Join(h.isoDir, isoBase)
-		if _, err := os.Stat(extractedDir); err == nil {
-			if err := os.RemoveAll(extractedDir); err != nil {
-				log.Printf("Failed to delete extracted directory %s: %v", extractedDir, err)
+	if !h.imageRequest(w, r, filename, "Deleting image...", func(reporter *extractor.ProgressReporter) error {
+		if deleteFile {
+			filePath := filepath.Join(h.isoDir, filename)
+			if err := os.Remove(filePath); err != nil {
+				if !os.IsNotExist(err) {
+					return err
+				}
 			} else {
-				log.Printf("Cleaned up extracted kernel directory: %s", extractedDir)
+				log.Printf("Deleted ISO file: %s", filename)
+			}
+
+			isoBase := strings.TrimSuffix(filename, filepath.Ext(filename))
+			extractedDir := filepath.Join(h.isoDir, isoBase)
+			if _, err := os.Stat(extractedDir); err == nil {
+				if err := os.RemoveAll(extractedDir); err != nil {
+					return err
+				} else {
+					log.Printf("Cleaned up extracted kernel directory: %s", extractedDir)
+				}
 			}
 		}
-	}
 
-	if err := h.storage.DeleteImage(filename); err != nil {
-		h.sendJSON(w, http.StatusInternalServerError, Response{Success: false, Error: err.Error()})
+		if err := h.storage.DeleteImage(filename); err != nil {
+			return err
+		}
+
+		if h.smbManager != nil {
+			shareName := smb.ShareName(filename)
+			if h.smbManager.HasShare(shareName) {
+				h.smbManager.RemoveShare(shareName)
+				if err := h.smbManager.Reload(); err != nil {
+					log.Printf("Windows SMB: failed to reload after removing share %q: %v", shareName, err)
+				}
+			}
+		}
+
+		log.Printf("Admin: Image deleted - %s", filename)
+
+		return nil
+	}) {
 		return
 	}
-
-	if h.smbManager != nil {
-		shareName := smb.ShareName(filename)
-		if h.smbManager.HasShare(shareName) {
-			h.smbManager.RemoveShare(shareName)
-			if err := h.smbManager.Reload(); err != nil {
-				log.Printf("Windows SMB: failed to reload after removing share %q: %v", shareName, err)
-			}
-		}
-	}
-
-	log.Printf("Admin: Image deleted - %s", filename)
 	h.sendJSON(w, http.StatusOK, Response{Success: true, Message: "Image deleted"})
 }
 
@@ -1411,6 +1422,14 @@ func (h *Handler) UploadImage(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 
+			mu := h.bootWimLock(filename)
+			if !mu.TryLock() {
+				part.Close()
+				cleanup()
+				h.sendImageOperationError(w, errImageOperationActive)
+				return
+			}
+			defer mu.Unlock()
 			filePath = filepath.Join(h.isoDir, filename)
 			if _, err := os.Stat(filePath); err == nil {
 				part.Close()
@@ -1603,12 +1622,14 @@ func (h *Handler) ExtractImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	bootFiles, err := h.extractImageFiles(filename, image)
-	if err != nil {
-		h.sendImageOperationError(w, err)
+	var bootFiles *extractor.BootFiles
+	if !h.imageRequest(w, r, filename, "Scanning ISO...", func(reporter *extractor.ProgressReporter) error {
+		var extractErr error
+		bootFiles, extractErr = h.extractImageFilesLocked(filename, image, reporter)
+		return extractErr
+	}) {
 		return
 	}
-
 	h.sendJSON(w, http.StatusOK, Response{
 		Success: true,
 		Message: fmt.Sprintf("Successfully extracted %s boot files", bootFiles.Distro),
@@ -1794,8 +1815,7 @@ func (h *Handler) PatchImageSMB(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	background := r.Header.Get("Prefer") == "respond-async"
-	err = h.executeImageOperation(filename, "Rebuilding boot.wim for SMB...", background, func(reporter *extractor.ProgressReporter) error {
+	if !h.imageRequest(w, r, filename, "Rebuilding boot.wim for SMB...", func(reporter *extractor.ProgressReporter) error {
 		ok := h.patchWindowsBootWim(filename)
 		reporter.SetStage("Saving SMB patch status...")
 		image.SMBInstallEnabled = ok
@@ -1809,14 +1829,7 @@ func (h *Handler) PatchImageSMB(w http.ResponseWriter, r *http.Request) {
 			return errors.New("Patch failed — see server logs")
 		}
 		return nil
-	})
-	if err != nil {
-		h.sendImageOperationError(w, err)
-		return
-	}
-	if background {
-		w.Header().Set("Preference-Applied", "respond-async")
-		h.sendJSON(w, http.StatusAccepted, Response{Success: true, Message: "SMB patch started"})
+	}) {
 		return
 	}
 	h.sendJSON(w, http.StatusOK, Response{Success: true, Message: "boot.wim patched for SMB auto-install", Data: image})
@@ -1844,10 +1857,6 @@ func (h *Handler) UnpatchImageSMB(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	mu := h.bootWimLock(filename)
-	mu.Lock()
-	defer mu.Unlock()
-
 	bootWimPath := h.extractedBootWimPath(filename)
 	if bootWimPath == "" {
 		h.sendJSON(w, http.StatusBadRequest, Response{Success: false, Error: "No extracted boot.wim found for this image"})
@@ -1860,47 +1869,45 @@ func (h *Handler) UnpatchImageSMB(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Keep the pristine backup for the driver rebuild that follows unpatching.
-	if err := atomicCopyFile(origPath, bootWimPath); err != nil {
-		h.sendJSON(w, http.StatusInternalServerError, Response{Success: false, Error: fmt.Sprintf("Failed to restore original boot.wim: %v", err)})
-		return
-	}
-	os.Remove(bootWimPath + ".backup")
-	log.Printf("Windows SMB: restored pristine boot.wim for %s", filename)
+	if !h.imageRequest(w, r, filename, "Restoring original boot.wim...", func(reporter *extractor.ProgressReporter) error {
+		// Keep the pristine backup for the driver rebuild that follows unpatching.
+		if err := atomicCopyFile(origPath, bootWimPath); err != nil {
+			return fmt.Errorf("Failed to restore original boot.wim: %w", err)
+		}
+		os.Remove(bootWimPath + ".backup")
+		log.Printf("Windows SMB: restored pristine boot.wim for %s", filename)
 
-	isoBase := strings.TrimSuffix(filename, filepath.Ext(filename))
-	sharePath := filepath.Join(h.isoDir, isoBase, "iso")
-	if err := os.Remove(filepath.Join(sharePath, "AutoUnattend.xml")); err == nil {
-		log.Printf("Windows SMB: removed staged AutoUnattend.xml for %s", filename)
-	}
+		isoBase := strings.TrimSuffix(filename, filepath.Ext(filename))
+		sharePath := filepath.Join(h.isoDir, isoBase, "iso")
+		if err := os.Remove(filepath.Join(sharePath, "AutoUnattend.xml")); err == nil {
+			log.Printf("Windows SMB: removed staged AutoUnattend.xml for %s", filename)
+		}
 
-	if h.smbManager != nil {
-		shareName := smb.ShareName(filename)
-		if h.smbManager.HasShare(shareName) {
-			h.smbManager.RemoveShare(shareName)
-			if err := h.smbManager.Reload(); err != nil {
-				log.Printf("Windows SMB: failed to reload smbd after removing share %q: %v", shareName, err)
+		if h.smbManager != nil {
+			shareName := smb.ShareName(filename)
+			if h.smbManager.HasShare(shareName) {
+				h.smbManager.RemoveShare(shareName)
+				if err := h.smbManager.Reload(); err != nil {
+					log.Printf("Windows SMB: failed to reload smbd after removing share %q: %v", shareName, err)
+				}
 			}
 		}
-	}
 
-	image.SMBInstallEnabled = false
-	image.SMBPatchFingerprint = ""
-	if err := h.storage.UpdateImage(filename, image); err != nil {
-		h.sendJSON(w, http.StatusInternalServerError, Response{Success: false, Error: err.Error()})
+		image.SMBInstallEnabled = false
+		image.SMBPatchFingerprint = ""
+		if err := h.storage.UpdateImage(filename, image); err != nil {
+			return err
+		}
+
+		if packs, err := h.storage.ListDriverPacksByImage(image.ID); err == nil && len(packs) > 0 {
+			reporter.SetStage("Reapplying driver packs...")
+			return h.runDriverBuildLocked(image.ID)
+		}
+		return nil
+	}) {
 		return
 	}
-
 	message := "Original boot.wim restored"
-	if packs, err := h.storage.ListDriverPacksByImage(image.ID); err == nil && len(packs) > 0 {
-		message = "Original boot.wim restored; re-applying driver packs in the background"
-		go func(imageID uint) {
-			if err := h.RebuildBootWim(imageID); err != nil {
-				log.Printf("Windows SMB: failed to re-apply driver packs after unpatch of %s: %v", filename, err)
-			}
-		}(image.ID)
-	}
-
 	h.sendJSON(w, http.StatusOK, Response{Success: true, Message: message, Data: image})
 }
 
@@ -1927,55 +1934,60 @@ func (h *Handler) RedetectImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if h.profileManager != nil {
-		if profile, err := h.profileManager.MatchProfile(filename); err == nil {
-			image.Distro = profile.ProfileID
-		}
-		if image.Distro != "" {
-			if _, err := h.storage.GetDistroProfile(image.Distro); err != nil {
-				if profile, err := h.profileManager.MatchProfile(image.Distro); err == nil {
-					image.Distro = profile.ProfileID
+	if !h.imageRequest(w, r, filename, "Detecting boot parameters...", func(reporter *extractor.ProgressReporter) error {
+		if h.profileManager != nil {
+			if profile, err := h.profileManager.MatchProfile(filename); err == nil {
+				image.Distro = profile.ProfileID
+			}
+			if image.Distro != "" {
+				if _, err := h.storage.GetDistroProfile(image.Distro); err != nil {
+					if profile, err := h.profileManager.MatchProfile(image.Distro); err == nil {
+						image.Distro = profile.ProfileID
+					}
 				}
 			}
 		}
-	}
 
-	isoBase := strings.TrimSuffix(filename, filepath.Ext(filename))
-	extractedDir := filepath.Join(h.isoDir, isoBase, "iso")
-	var squashfsPath string
-	filepath.Walk(extractedDir, func(path string, info os.FileInfo, err error) error {
-		if err != nil || info.IsDir() {
+		isoBase := strings.TrimSuffix(filename, filepath.Ext(filename))
+		extractedDir := filepath.Join(h.isoDir, isoBase, "iso")
+		var squashfsPath string
+		filepath.Walk(extractedDir, func(path string, info os.FileInfo, err error) error {
+			if err != nil || info.IsDir() {
+				return nil
+			}
+			if strings.HasSuffix(strings.ToLower(info.Name()), ".squashfs") {
+				rel, _ := filepath.Rel(filepath.Join(h.isoDir, isoBase), path)
+				squashfsPath = rel
+				return filepath.SkipAll
+			}
 			return nil
+		})
+		image.SquashfsPath = squashfsPath
+
+		if h.profileManager != nil && image.Distro != "" {
+			hasSquashfs := squashfsPath != ""
+			image.BootParams = h.profileManager.GetBootParams(image.Distro, hasSquashfs)
+		} else {
+			image.BootParams = ""
 		}
-		if strings.HasSuffix(strings.ToLower(info.Name()), ".squashfs") {
-			rel, _ := filepath.Rel(filepath.Join(h.isoDir, isoBase), path)
-			squashfsPath = rel
-			return filepath.SkipAll
+
+		sanbootCompatible, sanbootHint := checkSanbootCompatibility(image.Distro, image.Filename)
+		image.SanbootCompatible = sanbootCompatible
+		image.SanbootHint = sanbootHint
+
+		if err := h.storage.UpdateImage(filename, image); err != nil {
+			return err
 		}
+
+		log.Printf("Admin: Re-detected image %s (distro: %s, squashfs: %s)", filename, image.Distro, squashfsPath)
+
 		return nil
-	})
-	image.SquashfsPath = squashfsPath
-
-	if h.profileManager != nil && image.Distro != "" {
-		hasSquashfs := squashfsPath != ""
-		image.BootParams = h.profileManager.GetBootParams(image.Distro, hasSquashfs)
-	} else {
-		image.BootParams = ""
-	}
-
-	sanbootCompatible, sanbootHint := checkSanbootCompatibility(image.Distro, image.Filename)
-	image.SanbootCompatible = sanbootCompatible
-	image.SanbootHint = sanbootHint
-
-	if err := h.storage.UpdateImage(filename, image); err != nil {
-		h.sendJSON(w, http.StatusInternalServerError, Response{Success: false, Error: err.Error()})
+	}) {
 		return
 	}
-
-	log.Printf("Admin: Re-detected image %s (distro: %s, squashfs: %s)", filename, image.Distro, squashfsPath)
 	h.sendJSON(w, http.StatusOK, Response{
 		Success: true,
-		Message: fmt.Sprintf("Re-detected: distro=%s, squashfs=%s", image.Distro, squashfsPath),
+		Message: fmt.Sprintf("Re-detected: distro=%s, squashfs=%s", image.Distro, image.SquashfsPath),
 		Data:    image,
 	})
 }
@@ -2175,6 +2187,12 @@ func (h *Handler) SetWinPEWIM(w http.ResponseWriter, r *http.Request) {
 		h.sendJSON(w, http.StatusBadRequest, Response{Success: false, Error: "Invalid request body"})
 		return
 	}
+	mu := h.bootWimLock(filename)
+	if !mu.TryLock() {
+		h.sendImageOperationError(w, errImageOperationActive)
+		return
+	}
+	defer mu.Unlock()
 	image, err := h.storage.GetImage(filename)
 	if err != nil {
 		h.sendJSON(w, http.StatusNotFound, Response{Success: false, Error: "Image not found"})
@@ -2244,6 +2262,12 @@ func (h *Handler) SetBootMethod(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	mu := h.bootWimLock(req.Filename)
+	if !mu.TryLock() {
+		h.sendImageOperationError(w, errImageOperationActive)
+		return
+	}
+	defer mu.Unlock()
 	image, err := h.storage.GetImage(req.Filename)
 	if err != nil {
 		h.sendJSON(w, http.StatusNotFound, Response{Success: false, Error: "Image not found"})
@@ -2363,59 +2387,74 @@ func (h *Handler) ScanImages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	isoFiles, err := imagescan.Scan(h.isoDir)
-	existingFiles := make(map[string]bool, len(isoFiles))
-	for _, f := range isoFiles {
-		existingFiles[f.Filename] = true
-	}
-	if err != nil {
-		h.sendJSON(w, http.StatusInternalServerError, Response{Success: false, Error: err.Error()})
-		return
-	}
-
-	var newImages []string
-	allImagesBefore, _ := h.storage.ListImages()
-	existingFilenames := make(map[string]bool)
-	for _, img := range allImagesBefore {
-		existingFilenames[img.Filename] = true
-	}
-
-	if err := h.storage.SyncImages(isoFiles); err != nil {
-		log.Printf("Failed to sync images during scan: %v", err)
-	}
-
-	for _, iso := range isoFiles {
-		if !existingFilenames[iso.Filename] {
-			newImages = append(newImages, iso.Filename)
-			log.Printf("Admin: Image scan found new ISO - %s", iso.Filename)
+	var newImages, deletedImages []string
+	if !h.imageRequest(w, r, "ISO library", "Scanning ISO library...", func(reporter *extractor.ProgressReporter) error {
+		isoFiles, err := imagescan.Scan(h.isoDir)
+		existingFiles := make(map[string]bool, len(isoFiles))
+		for _, f := range isoFiles {
+			existingFiles[f.Filename] = true
 		}
-	}
+		if err != nil {
+			return err
+		}
 
-	var deletedImages []string
-	allImages, err := h.storage.ListImages()
-	if err == nil {
-		log.Printf("Checking %d database images against %d filesystem ISOs", len(allImages), len(existingFiles))
-		for _, image := range allImages {
-			if !existingFiles[image.Filename] {
-				log.Printf("Deleting missing image from database: %s (ID: %d)", image.Filename, image.ID)
-				if err := h.storage.DeleteImage(image.Filename); err == nil {
-					deletedImages = append(deletedImages, image.Filename)
-					log.Printf("Successfully removed missing image from database: %s", image.Filename)
+		allImagesBefore, _ := h.storage.ListImages()
+		existingFilenames := make(map[string]bool)
+		for _, img := range allImagesBefore {
+			existingFilenames[img.Filename] = true
+		}
 
-					isoBase := strings.TrimSuffix(image.Filename, filepath.Ext(image.Filename))
-					bootFilesDir := filepath.Join(h.isoDir, isoBase)
-					if _, err := os.Stat(bootFilesDir); err == nil {
-						if err := os.RemoveAll(bootFilesDir); err == nil {
-							log.Printf("Cleaned up boot files directory: %s", bootFilesDir)
-						}
+		if err := h.storage.SyncImages(isoFiles); err != nil {
+			return err
+		}
+
+		for _, iso := range isoFiles {
+			if !existingFilenames[iso.Filename] {
+				newImages = append(newImages, iso.Filename)
+				log.Printf("Admin: Image scan found new ISO - %s", iso.Filename)
+			}
+		}
+
+		allImages, err := h.storage.ListImages()
+		if err == nil {
+			log.Printf("Checking %d database images against %d filesystem ISOs", len(allImages), len(existingFiles))
+			for _, image := range allImages {
+				if !existingFiles[image.Filename] {
+					// Transfers can publish files after the directory enumeration.
+					mu := h.bootWimLock(image.Filename)
+					if !mu.TryLock() {
+						continue
 					}
-				} else {
-					log.Printf("Failed to delete missing image from database: %s - %v", image.Filename, err)
+					func() {
+						defer mu.Unlock()
+						if _, err := os.Stat(filepath.Join(h.isoDir, image.Filename)); !os.IsNotExist(err) {
+							return
+						}
+						log.Printf("Deleting missing image from database: %s (ID: %d)", image.Filename, image.ID)
+						if err := h.storage.DeleteImage(image.Filename); err == nil {
+							deletedImages = append(deletedImages, image.Filename)
+							log.Printf("Successfully removed missing image from database: %s", image.Filename)
+
+							isoBase := strings.TrimSuffix(image.Filename, filepath.Ext(image.Filename))
+							bootFilesDir := filepath.Join(h.isoDir, isoBase)
+							if _, err := os.Stat(bootFilesDir); err == nil {
+								if err := os.RemoveAll(bootFilesDir); err == nil {
+									log.Printf("Cleaned up boot files directory: %s", bootFilesDir)
+								}
+							}
+						} else {
+							log.Printf("Failed to delete missing image from database: %s - %v", image.Filename, err)
+						}
+					}()
 				}
 			}
 		}
-	}
 
+		h.detectManualExtractions()
+		return nil
+	}) {
+		return
+	}
 	msg := fmt.Sprintf("Scan complete. Found %d new images, removed %d missing images.", len(newImages), len(deletedImages))
 	log.Printf("Admin: ISO scan completed - %d new, %d removed", len(newImages), len(deletedImages))
 	h.sendJSON(w, http.StatusOK, Response{
@@ -3272,6 +3311,7 @@ type DownloadProgress struct {
 	DownloadedBytes int64     `json:"downloaded_bytes"`
 	Percentage      float64   `json:"percentage"`
 	Speed           string    `json:"speed"`
+	Queued          bool      `json:"queued,omitempty"`
 	Status          string    `json:"status"`
 	Error           string    `json:"error,omitempty"`
 	StartTime       time.Time `json:"start_time"`
@@ -3312,6 +3352,7 @@ func (dm *DownloadManager) TryBegin(url, filename string) bool {
 		return false
 	}
 	dm.downloads[filename] = &DownloadProgress{
+		Queued:    true,
 		URL:       url,
 		Filename:  filename,
 		Status:    "downloading",
@@ -3353,6 +3394,7 @@ func (dm *DownloadManager) Complete(filename string) {
 	dm.mu.Lock()
 	defer dm.mu.Unlock()
 	if progress, ok := dm.downloads[filename]; ok {
+		progress.Queued = false
 		progress.Status = "completed"
 		progress.Percentage = 100
 	}
@@ -3362,6 +3404,7 @@ func (dm *DownloadManager) Error(filename, errMsg string) {
 	dm.mu.Lock()
 	defer dm.mu.Unlock()
 	if progress, ok := dm.downloads[filename]; ok {
+		progress.Queued = false
 		progress.Status = "error"
 		progress.Error = errMsg
 	}
@@ -3476,7 +3519,13 @@ func (h *Handler) DownloadISO(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	mu := h.bootWimLock(filename)
+	if !mu.TryLock() {
+		h.sendImageOperationError(w, errImageOperationActive)
+		return
+	}
 	if !downloadMgr.TryBegin(req.URL, filename) {
+		mu.Unlock()
 		h.sendJSON(w, http.StatusConflict, Response{
 			Success: false,
 			Error:   "Download already in progress",
@@ -3485,7 +3534,12 @@ func (h *Handler) DownloadISO(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	go h.downloadISO(req.URL, filename, destPath, opts)
+	h.transferQueue.submit(2, func() {
+		defer mu.Unlock()
+		if err := runSafely(func() error { h.downloadISO(req.URL, filename, destPath, opts); return nil }); err != nil {
+			downloadMgr.Error(filename, err.Error())
+		}
+	})
 
 	h.sendJSON(w, http.StatusAccepted, Response{
 		Success: true,
@@ -3742,6 +3796,9 @@ func (h *Handler) VerifyImage(w http.ResponseWriter, r *http.Request) {
 			}
 			expected = sum
 		case body.ChecksumURL != "":
+			if r.Header.Get("Prefer") == "respond-async" {
+				break
+			}
 			ctx, cancel := context.WithTimeout(r.Context(), time.Minute)
 			defer cancel()
 			sum, err := catalogue.FetchChecksum(ctx, body.ChecksumURL, filename)
@@ -3761,28 +3818,54 @@ func (h *Handler) VerifyImage(w http.ResponseWriter, r *http.Request) {
 			h.sendJSON(w, http.StatusNotFound, Response{Success: false, Error: "Image file not found on disk"})
 			return
 		}
-		if !h.verifier.Begin(filename, expected) {
-			h.sendJSON(w, http.StatusConflict, Response{Success: false, Error: "Verification already running"})
+		err = h.scheduleImageOperation(filename, "Verifying SHA-256...", true, func() bool { return h.verifier.Begin(filename, expected) }, func(reporter *extractor.ProgressReporter) error {
+			var recordErr error
+			checksum := expected
+			if checksum == "" {
+				reporter.SetStage("Fetching published checksum...")
+				ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+				defer cancel()
+				sum, err := catalogue.FetchChecksum(ctx, body.ChecksumURL, filename)
+				h.verifier.Resolve(filename, sum, err)
+				if err != nil {
+					return err
+				}
+				checksum = sum
+				reporter.SetStage("Verifying SHA-256...")
+			}
+			h.verifier.Run(filename, filePath, checksum, func(actual string, verified bool) {
+				current, err := h.storage.GetImage(filename)
+				if err != nil {
+					recordErr = err
+					return
+				}
+				now := time.Now()
+				current.Checksum = actual
+				current.ChecksumVerified = verified
+				current.ChecksumCheckedAt = &now
+				if err := h.storage.UpdateImage(filename, current); err != nil {
+					recordErr = err
+					log.Printf("Failed to record checksum for %s: %v", filename, err)
+				}
+				if verified {
+					log.Printf("Checksum verified for %s", filename)
+				} else {
+					log.Printf("Checksum mismatch for %s: expected %s, got %s", filename, checksum, actual)
+				}
+			})
+			if recordErr != nil {
+				return recordErr
+			}
+			if v := h.verifier.Get(filename); v != nil && v.Error != "" {
+				return errors.New(v.Error)
+			}
+			return nil
+		})
+		if err != nil {
+			h.sendImageOperationError(w, err)
 			return
 		}
-		go h.verifier.Run(filename, filePath, expected, func(actual string, verified bool) {
-			current, err := h.storage.GetImage(filename)
-			if err != nil {
-				return
-			}
-			now := time.Now()
-			current.Checksum = actual
-			current.ChecksumVerified = verified
-			current.ChecksumCheckedAt = &now
-			if err := h.storage.UpdateImage(filename, current); err != nil {
-				log.Printf("Failed to record checksum for %s: %v", filename, err)
-			}
-			if verified {
-				log.Printf("Checksum verified for %s", filename)
-			} else {
-				log.Printf("Checksum mismatch for %s: expected %s, got %s", filename, expected, actual)
-			}
-		})
+		w.Header().Set("Preference-Applied", "respond-async")
 		h.sendJSON(w, http.StatusAccepted, Response{Success: true, Message: "Verification started", Data: map[string]string{"filename": filename, "expected": expected}})
 	default:
 		h.sendJSON(w, http.StatusMethodNotAllowed, Response{Success: false, Error: "Method not allowed"})
