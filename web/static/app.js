@@ -1859,6 +1859,7 @@ async function refreshClientDetail() {
         if (!sanTargetsLoaded) await loadSANTargets(true);
         renderClientDetailHeader(clientDetailClient);
         renderClientDetailActions(clientDetailClient);
+        showWizard(document.getElementById('client-wizard'), mac);
         renderClientDetailOverview(clientDetailClient);
         renderClientDetailProvisioning(clientDetailClient);
         await Promise.all([
@@ -5127,6 +5128,69 @@ function renderPXEDebug() {
     container.innerHTML = html;
 }
 
+const wizardLabels = {
+    direct: 'Built-in iPXE', bios: 'BIOS · UNDI', native: 'BIOS · native drivers', vintage: 'Vintage BIOS',
+    maximum: 'Legacy PCI', minimal: 'BIOS · minimal DHCP', modern: 'UEFI x64 · native',
+    snp: 'UEFI · firmware NIC', 'snp-all': 'UEFI · all NICs', 'efi-classic': 'UEFI · classic TFTP',
+    'efi-minimal': 'UEFI · minimal DHCP', ia32: 'UEFI IA32', 'ia32-classic': 'IA32 · classic TFTP',
+};
+async function showWizard(panel, mac, action = '') {
+    clearTimeout(panel.poll);
+    const version = panel.version = (panel.version || 0) + 1;
+    if (panel.dataset.mac !== mac) {
+        panel.onclick = null;
+        panel.dataset.mac = mac;
+        panel.replaceChildren();
+    }
+    if (isReadOnly() || !mac) return;
+    if (action) panel.querySelectorAll('button').forEach(b => b.disabled = true);
+    try {
+        const res = await authFetch(API_BASE + '/clients/compatibility?' + new URLSearchParams({mac}),
+            action ? {method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({action})} : {});
+        const result = await res.json();
+        if (version !== panel.version) return;
+        if (!result.success) throw new Error(result.error || 'Could not read compatibility settings.');
+        const {state, plan = [], attempt, stage, expires} = result.data;
+        const active = ['running','paused','exhausted'].includes(state);
+        const button = (key, label, primary = false) =>
+            '<button type="button" class="btn btn-sm' + (primary ? ' btn-primary' : '') + '" data-test-action="' + key + '">' + label + '</button>';
+        const buttons = active ? [
+            state === 'running' ? button('pause','Pause') : state === 'paused' ? button('resume','Resume',true) : '',
+            button('retry','Retry current profile'), button('cancel','Cancel')
+        ] : [button('start', result.restore || state === 'success' ? 'Test Again' : 'Start Compatibility Wizard', true),
+             result.restore ? button('restore','Restore Original Settings') : ''];
+        const status = attempt ? 'Attempt ' + attempt + ' of ' + plan.length + ' · ' + wizardLabels[plan[attempt-1]] : 'Compatibility wizard';
+        const last = result.stages?.at(-1);
+        const view = '<div class="toolbar" style="flex-wrap:wrap">' + buttons.join('') + '</div>' +
+            (state !== 'idle' ? '<strong>' + escapeHtml(status) + '</strong> · ' + escapeHtml(stage) : '') +
+            (active ? '<p>PXE boot ' + escapeHtml(mac) + ' manually. Allow 15 seconds between attempts. Expires at ' +
+                new Date(expires * 1000).toLocaleTimeString() + '.</p>' +
+                (last ? '<p>Latest event · ' + escapeHtml(last.title) + ' · ' + escapeHtml(last.detail || '') + '</p>' : '') +
+                (!result.proxy ? '<p>ProxyDHCP is offline. Bootimus cannot change the advertised loader.</p>' : '') : '') +
+            (result.restore ? '<p>Saved profile · ' + escapeHtml(wizardLabels[result.profile] || result.profile || 'Automatic') + '</p>' : '');
+        if (panel.view !== view || !panel.firstChild) {
+            panel.innerHTML = view;
+            panel.view = view;
+        }
+        panel.querySelectorAll('button').forEach(b => b.disabled = false);
+        panel.onclick = event => {
+            const key = event.target.closest('button')?.dataset.testAction;
+            if (!key) return;
+            if (key === 'start' && !confirm('Test ' + mac + ' for up to 30 minutes? Boot this machine manually using wired PXE. The wizard tests unsigned loaders, prevents automatic installation during testing, and saves the first confirmed profile. Normal queued actions resume on the next boot.')) return;
+            if (key === 'restore' && !confirm('Restore the original PXE profile for ' + mac + '?')) return;
+            showWizard(panel, mac, key);
+        };
+        if (active) panel.poll = setTimeout(() => {
+            if (panel.getClientRects().length && version === panel.version) showWizard(panel, mac);
+        }, 2500);
+    } catch (err) {
+        if (version !== panel.version) return;
+        panel.querySelectorAll('button').forEach(b => b.disabled = false);
+        if (action) showAlert(err.message, 'error');
+        else panel.textContent = err.message;
+    }
+}
+
 function pxeAdvice(stages) {
     const last = stages.at(-1);
     if (!last) return ['No stages recorded.'];
@@ -5177,6 +5241,7 @@ async function loadPXEAttempts(event) {
     event.preventDefault();
     const mac = document.getElementById('pxe-attempt-mac').value.trim();
     const target = document.getElementById('pxe-attempts');
+    showWizard(document.getElementById('debug-wizard'), mac);
     const request = ++pxeAttemptRequest;
     target.hidden = false;
     target.textContent = 'Loading recent attempts…';

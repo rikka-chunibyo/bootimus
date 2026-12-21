@@ -37,6 +37,7 @@ type Storage interface {
 	SetNextBootImage(mac string, imageFilename string) error
 	ClearNextBootImage(mac string) error
 	ConsumePXETrial(mac string, until int64) error
+	SaveWizardProfile(mac, expected, profile string, restore bool) (bool, error)
 	ConsumeNextBootImage(mac, expected string) (bool, error)
 
 	EnsureAdminUser() (username, password string, created bool, err error)

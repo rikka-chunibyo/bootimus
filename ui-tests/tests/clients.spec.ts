@@ -123,3 +123,23 @@ test('hardware distinguishes CPU capability from firmware and gives safe PXE adv
     (window as any).pxeAdvice([{arch, title:'Bootloader transfer failed', detail:'TFTP bootimus.efi'}])[1] || null));
   expect(profiles).toEqual(['vintage','ia32','ia32','snp','snp',null,null,null]);
 });
+
+test('compatibility wizard is opt-in and shares pause, retry and cancel across panels', async ({page}) => {
+  await loginAsAdmin(page);
+  const mac = randomMAC();
+  await createClientViaUI(page, mac, 'wizard-' + uniqueSuffix());
+  await page.locator('#clients-table tr.row-clickable', {hasText:mac}).first().click();
+  const client = page.locator('#client-wizard');
+  await client.getByText('Start Compatibility Wizard').click();
+  await client.getByText('Pause', {exact:true}).click();
+  await expect(client.getByText('Resume')).toBeVisible();
+  await page.locator('[data-tab="pxe-debug"]').click();
+  await page.getByLabel('Client MAC', {exact:true}).fill(mac);
+  await page.getByRole('button',{name:'Show recent attempts'}).click();
+  const debug = page.locator('#debug-wizard');
+  await debug.getByText('Resume').click();
+  await debug.getByText('Retry current profile').click();
+  await expect(debug).toContainText('Waiting to repeat');
+  await debug.getByText('Cancel', {exact:true}).click();
+  await expect(debug.getByText('Start Compatibility Wizard')).toBeVisible();
+});

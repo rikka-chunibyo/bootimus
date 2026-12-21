@@ -152,16 +152,17 @@ type Client struct {
 	SANTargetID      *uint      `gorm:"index" json:"san_target_id,omitempty"`
 	BootFromSAN      bool       `gorm:"default:false" json:"boot_from_san"`
 
-	ProxyDHCPNoVendorOption   bool   `gorm:"default:false" json:"proxy_dhcp_no_vendor_option"`
-	PXEProfile                string `json:"pxe_profile"`
-	PXETrial                  string `json:"pxe_trial"`
-	PXETrialUntil             int64  `json:"pxe_trial_until"`
-	PXENo66                   bool   `json:"pxe_no66"`
-	PXENo97                   bool   `json:"pxe_no97"`
-	PXEBroadcast              bool   `json:"pxe_broadcast"`
-	PXEText                   bool   `json:"pxe_text"`
-	PXEFilter                 bool   `json:"pxe_filter"`
-	ProxyDHCPNoBootfileOption bool   `gorm:"default:false" json:"proxy_dhcp_no_bootfile_option"`
+	ProxyDHCPNoVendorOption   bool    `gorm:"default:false" json:"proxy_dhcp_no_vendor_option"`
+	PXEProfile                string  `json:"pxe_profile"`
+	PXEPrevious               *string `json:"-"`
+	PXETrial                  string  `json:"pxe_trial"`
+	PXETrialUntil             int64   `json:"pxe_trial_until"`
+	PXENo66                   bool    `json:"pxe_no66"`
+	PXENo97                   bool    `json:"pxe_no97"`
+	PXEBroadcast              bool    `json:"pxe_broadcast"`
+	PXEText                   bool    `json:"pxe_text"`
+	PXEFilter                 bool    `json:"pxe_filter"`
+	ProxyDHCPNoBootfileOption bool    `gorm:"default:false" json:"proxy_dhcp_no_bootfile_option"`
 
 	EnrollmentState string     `gorm:"default:'';index" json:"enrollment_state,omitempty"`
 	ClusterID       *uint      `gorm:"index" json:"cluster_id,omitempty"`

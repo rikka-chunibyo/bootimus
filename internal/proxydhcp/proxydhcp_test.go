@@ -408,3 +408,27 @@ func TestCompatibilityOffers(t *testing.T) {
 		t.Fatal(file)
 	}
 }
+
+func TestWizardProfileOverridesOnlyFirmware(t *testing.T) {
+	s := testServer(t)
+	s.cfg.ServerHTTPPort = 8080
+	s.cfg.WizardProfile = func(e Event, ipxe bool) string {
+		if !e.ArchKnown || e.Arch != 7 {
+			t.Fatal("missing DHCP architecture")
+		}
+		if ipxe {
+			return ""
+		}
+		return "efi-minimal"
+	}
+	req := discover(t, "02:00:00:00:00:01", "PXEClient:Arch:00007:UNDI:003016")
+	resp, ev, ok := s.evaluate(req)
+	if !ok || resp.BootFileName != "safe.efi" || !ev.BootfileOptionOmitted || !ev.VendorOptionOmitted {
+		t.Fatal(ev)
+	}
+	req.UpdateOption(dhcpv4.OptGeneric(dhcpv4.OptionUserClassInformation, []byte("iPXE")))
+	_, ev, ok = s.evaluate(req)
+	if !ok || !strings.HasSuffix(ev.Bootfile, "/autoexec.ipxe") {
+		t.Fatal(ev)
+	}
+}

@@ -160,7 +160,7 @@ func (s *Server) newMenuBuilder(images []models.Image, macAddress string, nbID u
 		bootAccess:         access,
 	}
 	profile := client.EffectivePXEProfile()
-	mb.legacyText = profile == "vintage" || profile == "maximum" || (client != nil && client.PXEText)
+	mb.legacyText = profile == "vintage" || profile == "maximum" || profile == "minimal" || (client != nil && client.PXEText)
 	if client != nil && (mb.legacyText || client.PXEFilter) {
 		if inv, err := s.config.Storage.GetLatestHardwareInventory(macAddress); err == nil && inv != nil {
 			mb.lowMemory = make(map[uint]bool)

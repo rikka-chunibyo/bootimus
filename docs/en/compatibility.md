@@ -41,3 +41,32 @@ The legacy `memsize` API field still accepts bytes.
 PXE Debug uses the architecture reported by DHCP before suggesting a
 loader. If that information is missing or unsupported, use Automatic.
 A basic text profile intentionally skips the graphical theme.
+
+## Compatibility wizard
+
+Open **Clients**, select the machine and click **Start Compatibility Wizard**.
+For a machine that has never reached the menu, open **PXE Debug**, enter its
+wired MAC address and select **Show recent attempts** to access the same controls.
+Only admins can run the wizard. Bootimus needs to be the proxyDHCP responder
+to select loaders. These tests use unsigned x86 loaders.
+
+1. Start the wizard and manually network boot the selected computer.
+2. If it stalls, check the latest event. Wait at least 15 seconds after the
+   previous discovery and network boot again. A new firmware DHCP discovery
+   with a different transaction ID advances the profile. Retransmissions and
+   iPXE chain requests do not count as new boots. Firmware that reuses the
+   same ID may need a full power cycle.
+3. Bootimus serves a test menu without installers. When iPXE runs the menu
+   confirmation, Bootimus saves the profile and ends the wizard. If the NIC
+   already runs iPXE, the wizard confirms the menu without changing the profile.
+   Confirmation checks script execution, not keyboard input or OS installation.
+
+**Pause** keeps the test menu in place. **Resume** and **Retry current profile**
+repeat the current step. **Cancel** ends the test without saving a new profile.
+Running, paused and exhausted sessions expire 30 minutes after starting. A
+server restart ends unfinished sessions. Normal boot rules, including pending
+Next Boot and disk imaging actions, resume after the wizard ends.
+
+**Test Again** runs another search. **Restore Original Settings** restores the
+profile from before the first successful test. The profile and restore point
+survive restarts. No other client settings are changed.

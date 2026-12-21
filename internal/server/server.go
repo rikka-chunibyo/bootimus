@@ -156,6 +156,7 @@ type Server struct {
 	proxyDHCPServer       *proxydhcp.Server
 	proxyDHCPRecorder     *proxydhcp.Recorder
 	pxeAttempts           pxeAttempts
+	wizard                wizardRegistry
 	bsdSelections         *bsdSelections
 	webhookNotifier       *webhook.Notifier
 	scheduler             *scheduler.Scheduler
@@ -859,6 +860,7 @@ func (s *Server) Start() error {
 			NoBootfileption: s.config.ProxyDHCPNoBootfileOption,
 			NoVendorOption:  s.config.ProxyDHCPNoVendorOption,
 			ClientOptions:   s.proxyDHCPClientOptions,
+			WizardProfile:   s.wizard.offer,
 			Bootfiles:       s.proxyDHCPBootfilesForClient,
 			Observer: func(event proxydhcp.Event) {
 				s.proxyDHCPRecorder.Record(event)
@@ -1060,7 +1062,7 @@ func sanitiseTFTPFilename(name string) string {
 	// to option 67. Only repair that exact suffix on known loader names.
 	if base, ok := strings.CutSuffix(name, "\x61\x11"); ok {
 		switch strings.TrimPrefix(base, "/") {
-		case "old.pxe", "boot.pxe", "ipxe.pxe", "ia32.efi", "snponly.efi", "snp.efi", proxydhcp.DefaultBootfileBIOS, proxydhcp.DefaultBootfileUEFI, proxydhcp.DefaultBootfileARM64:
+		case "safe.efi", "safe32.efi", "old.pxe", "boot.pxe", "ipxe.pxe", "ia32.efi", "snponly.efi", "snp.efi", proxydhcp.DefaultBootfileBIOS, proxydhcp.DefaultBootfileUEFI, proxydhcp.DefaultBootfileARM64:
 			return base
 		}
 	}
@@ -1085,6 +1087,10 @@ func (s *Server) serveTFTPFile(filename string, rf io.ReaderFrom) (transferErr e
 	cleanPath = filepath.ToSlash(cleanPath)
 
 	switch cleanPath {
+	case "safe.efi":
+		cleanPath = "snponly.efi"
+	case "safe32.efi":
+		cleanPath = "ia32.efi"
 	case "old.pxe":
 		cleanPath = "undionly.kkpxe"
 	case "boot.pxe":
@@ -1258,7 +1264,7 @@ func (s *Server) newTFTPServer() *tftp.Server {
 
 	server.Classic = func(name string) bool {
 		switch strings.TrimPrefix(sanitiseTFTPFilename(name), "/") {
-		case "old.pxe", "boot.pxe":
+		case "old.pxe", "boot.pxe", "safe.efi", "safe32.efi":
 			return true
 		}
 		return os.Getenv("BOOTIMUS_TFTP_CLASSIC") == "true"
@@ -1311,6 +1317,12 @@ func (s *Server) startHTTPServer(listener net.Listener) error {
 			return
 		}
 
+		switch cleanPath {
+		case "safe.efi":
+			cleanPath = "snponly.efi"
+		case "safe32.efi":
+			cleanPath = "ia32.efi"
+		}
 		setName, bootloaderFilename, err := s.resolveBootloaderRequest(cleanPath)
 		if err != nil {
 			http.Error(w, "Not found", http.StatusNotFound)
@@ -1346,6 +1358,7 @@ func (s *Server) startHTTPServer(listener net.Listener) error {
 
 	mux.HandleFunc("/inventory", s.handleInventoryReport)
 	mux.HandleFunc("/menu.ipxe", s.handleIPXEMenu)
+	mux.HandleFunc("/wizard-confirm.ipxe", s.confirmWizard)
 	mux.HandleFunc("/menu-background.png", s.handleMenuBackground)
 	mux.HandleFunc("/boot-menu-image", s.handleBootMenuImage)
 
@@ -2032,6 +2045,7 @@ func (s *Server) setupAdminInterface(mux *http.ServeMux) {
 	mux.HandleFunc("/api/clients/power/status", readWrap(adminHandler.PowerStatusClient))
 	mux.HandleFunc("/api/clients/menu-preview", readWrap(s.handleMenuPreview))
 	mux.HandleFunc("/api/clients/pxe-attempts", readWrap(s.handlePXEAttempts))
+	mux.HandleFunc("/api/clients/compatibility", adminWrap(s.handleWizard))
 	mux.HandleFunc("/api/theme/background", readWrap(s.handleMenuBackground))
 	mux.HandleFunc("/api/disk-images", readWrap(adminHandler.DiskImages))
 	mux.HandleFunc("/api/disk-images/capture", adminWrap(adminHandler.CaptureDisk))
@@ -2459,6 +2473,13 @@ func (s *Server) renderBootMenuWithAccess(macAddress, remoteAddr string, commit 
 
 func (s *Server) renderBootMenuWithDraft(macAddress, remoteAddr string, commit bool, access bootMenuAccess, draft *menuPreviewDraft) bootMenuRender {
 	result := bootMenuRender{MAC: macAddress, Kind: "menu"}
+	if commit {
+		if script := s.wizardMenu(macAddress); script != "" {
+			result.Kind = "compatibility"
+			result.Script = script
+			return result
+		}
+	}
 	var theme *models.MenuTheme
 	if s.config.Storage != nil {
 		var err error

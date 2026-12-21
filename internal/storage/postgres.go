@@ -1075,3 +1075,7 @@ func (s *PostgresStore) DeleteDiscoveredClientsNotSeenSince(cutoff time.Time) (i
 func (s *PostgresStore) ConsumePXETrial(mac string, until int64) error {
 	return s.db.Model(&models.Client{}).Where("mac_address = ? AND pxe_trial_until = ?", mac, until).Updates(map[string]any{"pxe_trial": "", "pxe_trial_until": 0}).Error
 }
+
+func (s *PostgresStore) SaveWizardProfile(mac, expected, profile string, restore bool) (bool, error) {
+	return saveWizardProfile(s.db, mac, expected, profile, restore)
+}

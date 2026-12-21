@@ -392,6 +392,7 @@
                 </div>
                 <div id="client-detail-header" style="padding: 0 12px 12px;"></div>
                 <div id="client-detail-actions" class="toolbar"></div>
+                <div id="client-wizard" aria-live="polite"></div>
             </div>
             <div class="client-detail-grid">
                 <div class="card">
@@ -1288,10 +1289,11 @@
                 </div>
                 <form class="toolbar" onsubmit="loadPXEAttempts(event)">
                     <label for="pxe-attempt-mac">Client MAC</label>
-                    <input id="pxe-attempt-mac" type="text" placeholder="aa:bb:cc:dd:ee:ff" list="pxe-attempt-macs" required>
+                    <input id="pxe-attempt-mac" oninput="showWizard(document.getElementById('debug-wizard'), '')" type="text" placeholder="aa:bb:cc:dd:ee:ff" list="pxe-attempt-macs" required>
                     <datalist id="pxe-attempt-macs"></datalist>
                     <button type="submit" class="btn">Show recent attempts</button>
                 </form>
+                <div id="debug-wizard" style="padding:0 12px" aria-live="polite"></div>
                 <div id="pxe-attempts" class="pxe-attempts" aria-live="polite" hidden></div>
                 <div id="pxe-debug-table" style="padding: 0 12px 12px;">
                     <p style="color: var(--text-secondary); padding: 20px;">No PXE requests recorded yet.</p>
@@ -1480,10 +1482,10 @@
                 </div>
                 <div class="form-group">
                     <label for="pxe-profile">PXE compatibility</label>
-<select name="pxe_profile" id="pxe-profile"><option value="">Use server default</option><option value="auto">Automatic</option><option value="modern">Modern UEFI x64</option><option value="snp">UEFI x64 · firmware NIC</option><option value="snp-all">UEFI x64 · all firmware NICs</option><option value="signed">Secure Boot · signed native</option><option value="signed-snp">Secure Boot · signed firmware NIC</option><option value="ia32">32-bit UEFI</option><option value="bios">Legacy BIOS · UNDI</option><option value="native">Legacy BIOS · native drivers</option><option value="vintage">Vintage BIOS · keep PXE stack</option><option value="maximum">Maximum compatibility · native PCI</option><option value="custom">Custom bootloader set</option></select>
+<select name="pxe_profile" id="pxe-profile"><option value="">Use server default</option><option value="auto">Automatic</option><option value="modern">Modern UEFI x64</option><option value="snp">UEFI x64 · firmware NIC</option><option value="snp-all">UEFI x64 · all firmware NICs</option><option value="signed">Secure Boot · signed native</option><option value="signed-snp">Secure Boot · signed firmware NIC</option><option value="ia32">32-bit UEFI</option><option value="bios">Legacy BIOS · UNDI</option><option value="native">Legacy BIOS · native drivers</option><option value="vintage">Vintage BIOS · keep PXE stack</option><option value="maximum">Maximum compatibility · native PCI</option><option value="minimal">BIOS · minimal DHCP</option><option value="efi-classic">UEFI x64 · classic TFTP</option><option value="efi-minimal">UEFI x64 · minimal DHCP</option><option value="ia32-classic">UEFI IA32 · classic TFTP</option><option value="custom">Custom bootloader set</option></select>
 <small>Vintage and Maximum use classic 512-byte TFTP for the first loader. Only use unsigned loaders with Secure Boot off.</small>
 <label for="pxe-trial">Try once · expires after 15 minutes or the next menu</label>
-<select name="pxe_trial" id="pxe-trial"><option value="">No trial</option><option value="auto">Automatic</option><option value="modern">Modern UEFI x64</option><option value="snp">UEFI x64 · firmware NIC</option><option value="snp-all">UEFI x64 · all firmware NICs</option><option value="signed">Secure Boot · signed native</option><option value="signed-snp">Secure Boot · signed firmware NIC</option><option value="ia32">32-bit UEFI</option><option value="bios">Legacy BIOS · UNDI</option><option value="native">Legacy BIOS · native drivers</option><option value="vintage">Vintage BIOS · keep PXE stack</option><option value="maximum">Maximum compatibility · native PCI</option><option value="custom">Custom bootloader set</option></select>
+<select name="pxe_trial" id="pxe-trial"><option value="">No trial</option><option value="auto">Automatic</option><option value="modern">Modern UEFI x64</option><option value="snp">UEFI x64 · firmware NIC</option><option value="snp-all">UEFI x64 · all firmware NICs</option><option value="signed">Secure Boot · signed native</option><option value="signed-snp">Secure Boot · signed firmware NIC</option><option value="ia32">32-bit UEFI</option><option value="bios">Legacy BIOS · UNDI</option><option value="native">Legacy BIOS · native drivers</option><option value="vintage">Vintage BIOS · keep PXE stack</option><option value="maximum">Maximum compatibility · native PCI</option><option value="minimal">BIOS · minimal DHCP</option><option value="efi-classic">UEFI x64 · classic TFTP</option><option value="efi-minimal">UEFI x64 · minimal DHCP</option><option value="ia32-classic">UEFI IA32 · classic TFTP</option><option value="custom">Custom bootloader set</option></select>
 <label class="checkbox-group"><input type="checkbox" name="pxe_no66"> Omit TFTP server option 66</label>
 <label class="checkbox-group"><input type="checkbox" name="pxe_no97"> Omit UUID option 97</label>
 <label class="checkbox-group"><input type="checkbox" name="pxe_broadcast"> Force broadcast PXE replies</label>

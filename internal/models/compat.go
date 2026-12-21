@@ -7,7 +7,7 @@ import (
 
 func ValidPXEProfile(p string) bool {
 	switch p {
-	case "", "auto", "modern", "snp", "snp-all", "bios", "native", "vintage", "maximum", "ia32", "custom", "signed", "signed-snp":
+	case "", "auto", "modern", "snp", "snp-all", "bios", "native", "vintage", "maximum", "minimal", "efi-classic", "efi-minimal", "ia32-classic", "ia32", "custom", "signed", "signed-snp":
 		return true
 	}
 	return false

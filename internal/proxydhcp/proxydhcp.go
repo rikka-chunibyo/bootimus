@@ -43,6 +43,7 @@ type Config struct {
 	NoBootfileption bool
 	NoVendorOption  bool
 	ClientOptions   func(mac net.HardwareAddr) ClientOptions
+	WizardProfile   func(Event, bool) string
 	// Bootfiles, when set, is consulted on every request; any non-empty value
 	// it returns overrides the static Bootfile* fields. This lets the server
 	// switch bootloader sets at runtime without restarting proxyDHCP.
@@ -284,7 +285,23 @@ func (s *Server) evaluate(req *dhcpv4.DHCPv4) (*dhcpv4.DHCPv4, Event, bool) {
 		options = s.cfg.ClientOptions(req.ClientHWAddr)
 	}
 	if ev.Arch != int(iana.EFI_ARM64) && ev.Arch != int(iana.EFI_ARM64_HTTP) && !raspberrypi.IsRaspberryPiMAC(req.ClientHWAddr) {
+		ipxe := strings.TrimLeft(string(req.GetOneOption(dhcpv4.OptionUserClassInformation)), "\x04") == "iPXE"
+		if s.cfg.WizardProfile != nil {
+			if profile := s.cfg.WizardProfile(ev, ipxe); profile != "" {
+				options.Profile = profile
+			}
+		}
 		switch options.Profile {
+		case "minimal":
+			bootfile = "old.pxe"
+			options.OmitBootfile, options.OmitVendor, options.OmitServer, options.OmitGUID = true, true, true, true
+		case "efi-classic", "efi-minimal":
+			bootfile = "safe.efi"
+			if options.Profile == "efi-minimal" {
+				options.OmitBootfile, options.OmitVendor, options.OmitServer, options.OmitGUID = true, true, true, true
+			}
+		case "ia32-classic":
+			bootfile = "safe32.efi"
 		case "bios":
 			bootfile = "undionly.kpxe"
 		case "native":
@@ -308,7 +325,7 @@ func (s *Server) evaluate(req *dhcpv4.DHCPv4) (*dhcpv4.DHCPv4, Event, bool) {
 		case "ia32":
 			bootfile = "ia32.efi"
 		}
-		if strings.TrimLeft(string(req.GetOneOption(dhcpv4.OptionUserClassInformation)), "\x04") == "iPXE" {
+		if ipxe {
 			bootfile = s.httpBootURL("autoexec.ipxe")
 		}
 	}

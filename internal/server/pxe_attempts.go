@@ -261,6 +261,8 @@ func (r *pxeAttempts) forClient(mac string) []pxeAttempt {
 func (s *Server) recordPXEMenu(mac, remote string, rendered bootMenuRender) {
 	stage := pxeStage{Title: "Boot menu served", Status: timelineStatusOK, order: pxeMenu}
 	switch rendered.Kind {
+	case "compatibility":
+		stage.Title = "Compatibility test menu sent"
 	case "locked":
 		stage.Title = "Password menu served"
 	case "install":
