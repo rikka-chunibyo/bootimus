@@ -194,3 +194,23 @@ func writeReleaseFile(t *testing.T, path string, data []byte, mode os.FileMode) 
 		t.Fatal(err)
 	}
 }
+
+// The pinned iPXE tree defaults bin/ to x86_64 even for PC BIOS. Such
+// loaders transfer successfully but reset a 32-bit client before DHCP.
+func TestBIOSLoaderBuildTargets(t *testing.T) {
+	for name, targets := range map[string][]string{
+		"build-compat.sh":        {"bin-i386-pcbios/ipxe-legacy.lkrn", "bin-i386-pcbios/{undionly.kpxe"},
+		"build-usb-bootstrap.sh": {"bin-i386-pcbios/ipxe.lkrn"},
+		"Dockerfile.ipxe-modern": {"bin-i386-pcbios/undionly.kpxe"},
+	} {
+		data, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, target := range targets {
+			if !strings.Contains(string(data), target) {
+				t.Errorf("%s must explicitly target i386 for %s", name, target)
+			}
+		}
+	}
+}

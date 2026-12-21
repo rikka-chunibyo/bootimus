@@ -19,12 +19,12 @@ ARG SECURE_BOOT=0
 RUN printf '%s\n' '#define DOWNLOAD_PROTO_HTTPS' '#define PARAM_CMD' '#define FORM_CMD' > config/local/general.h
 RUN case "$SECURE_BOOT" in 0) suffix="" ;; 1) suffix="-sb" ;; *) exit 2 ;; esac && \
     trust="$(cat /build/trust.list)" && \
-    make -j2 bin/undionly.kpxe "bin-x86_64-efi${suffix}/ipxe-legacy.efi" "bin-x86_64-efi${suffix}/ipxe-legacy.usb" \
+    make -j2 bin-i386-pcbios/undionly.kpxe "bin-x86_64-efi${suffix}/ipxe-legacy.efi" "bin-x86_64-efi${suffix}/ipxe-legacy.usb" \
         EMBED=embed.ipxe TRUST="$trust" CERT="$trust" TRUST_EXT=0 && \
     make -j2 CROSS=aarch64-linux-gnu- "bin-arm64-efi${suffix}/ipxe-legacy.efi" \
         EMBED=embed.ipxe TRUST="$trust" CERT="$trust" TRUST_EXT=0 && \
     mkdir /output && \
-    cp bin/undionly.kpxe /output/undionly.kpxe && \
+    cp bin-i386-pcbios/undionly.kpxe /output/undionly.kpxe && \
     cp "bin-x86_64-efi${suffix}/ipxe-legacy.efi" /output/ipxe.efi && \
     cp "bin-x86_64-efi${suffix}/ipxe-legacy.efi" /output/bootimus.efi && \
     cp "bin-x86_64-efi${suffix}/ipxe-legacy.usb" /output/bootimus.usb && \

@@ -13,12 +13,13 @@ if [[ -z ${IPXE_SRC:-} ]]; then
   IPXE_SRC=$tmp/src
 fi
 cd "$IPXE_SRC"
+if ! grep -q http_format_offset net/tcp/httpcore.c; then patch -p2 <"$root/scripts/ipxe-http-range.patch"; fi
 printf '#define CONSOLE_SERIAL\n' >config/local/console.h
 printf '#define PARAM_CMD\n#define FORM_CMD\n#define DOWNLOAD_PROTO_HTTPS\n#define CPUID_CMD\n' >config/local/general.h
-make -j"${JOBS:-3}" bin/ipxe-legacy.lkrn
-cp bin/ipxe-legacy.lkrn "$tmp/ipxe.krn"
-make -j"${JOBS:-3}" EMBED="$dst/compat.ipxe" bin/{undionly.kpxe,undionly.kkpxe,ipxe.pxe,ipxe-legacy.pxe,ipxe.lkrn} bin-i386-efi/ipxe.efi bin-x86_64-efi/{snponly,snp,ipxe}.efi
-cp bin/{undionly.kpxe,undionly.kkpxe,ipxe.pxe,ipxe-legacy.pxe,ipxe.lkrn} bin-x86_64-efi/{snponly,snp}.efi "$dst/"
+make -j"${JOBS:-3}" bin-i386-pcbios/ipxe-legacy.lkrn
+cp bin-i386-pcbios/ipxe-legacy.lkrn "$tmp/ipxe.krn"
+make -j"${JOBS:-3}" EMBED="$dst/compat.ipxe" bin-i386-pcbios/{undionly.kpxe,undionly.kkpxe,ipxe.pxe,ipxe-legacy.pxe,ipxe.lkrn} bin-i386-efi/ipxe.efi bin-x86_64-efi/{snponly,snp,ipxe}.efi
+cp bin-i386-pcbios/{undionly.kpxe,undionly.kkpxe,ipxe.pxe,ipxe-legacy.pxe,ipxe.lkrn} bin-x86_64-efi/{snponly,snp}.efi "$dst/"
 cp bin-i386-efi/ipxe.efi "$dst/ia32.efi"
 cp bin-x86_64-efi/ipxe.efi "$dst/bootimus.efi"
 cp "$dst/compat.ipxe" "$dst/embed.ipxe"
