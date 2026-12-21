@@ -23,3 +23,22 @@ func TestUSBBootstrap(t *testing.T) {
 		}
 	}
 }
+
+func TestAlternativeBootMedia(t *testing.T) {
+	env := newAccessEnv(t)
+	for _, format := range []string{"iso", "diag", "dsk", "efi", "lkrn", "pxe"} {
+		code, b := env.do(http.MethodGet, "/api/usb/bootstrap?format="+format, env.viewer)
+		if code != 200 || len(b) < 100000 {
+			t.Fatal(format, code, len(b))
+		}
+		if format == "dsk" && (len(b) != 1440*1024 || b[510:512] != "\x55\xaa") {
+			t.Fatal("bad floppy")
+		}
+		if format == "diag" && !strings.Contains(b, "menu Network diagnostics") {
+			t.Fatal("diagnostics not embedded")
+		}
+		if format == "iso" && b[32769:32774] != "CD001" {
+			t.Fatal("bad CD")
+		}
+	}
+}

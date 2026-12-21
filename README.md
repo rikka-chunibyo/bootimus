@@ -4,6 +4,8 @@
 
 # Modern PXE/HTTP Boot Server
 
+[PXE compatibility and legacy boot media](docs/en/compatibility.md)
+
 **A production-ready, self-contained PXE and HTTP boot server** written in Go with embedded iPXE bootloaders, SQLite/PostgreSQL support, and a full-featured web admin interface. Deploy in seconds with a single binary or Docker container.
 
 ## Website live

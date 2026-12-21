@@ -201,6 +201,7 @@ func (e *Extractor) detectUbuntuDebianUnified(reader FileSystemReader) (*BootFil
 		{"/install/netboot/ubuntu-installer/arm64/linux", "/install/netboot/ubuntu-installer/arm64/initrd.gz", "ubuntu", "", ""},
 		{"/install/netboot/ubuntu-installer/i386/linux", "/install/netboot/ubuntu-installer/i386/initrd.gz", "ubuntu", "", ""},
 		{"/install/vmlinuz", "/install/initrd.gz", "debian", "", "amd64"},
+		{"/install.386/vmlinuz", "/install.386/initrd.gz", "debian", "", "i386"},
 		{"/install.amd/vmlinuz", "/install.amd/initrd.gz", "debian", "", "amd64"},
 		{"/install.a64/vmlinuz", "/install.a64/initrd.gz", "debian", "", "arm64"},
 		{"/live/vmlinuz", "/live/initrd.img", "debian", "", ""},
@@ -240,6 +241,9 @@ func resolveNetboot(files *BootFiles) {
 		return
 	}
 	source, ok := netbootSources[files.Distro]
+	if files.Distro == "debian" && files.NetbootArch == "i386" {
+		source = "https://deb.debian.org/debian/dists/bookworm/main/installer-%s/current/images/netboot/netboot.tar.gz"
+	}
 	files.NetbootRequired = ok
 	files.NetbootURL = ""
 	if ok {

@@ -36,6 +36,8 @@ func init() {
 
 	rootCmd.PersistentFlags().StringVar(&cfgFile, "config", "", "config file (default is ./bootimus.yaml)")
 
+	rootCmd.PersistentFlags().Int("tftp-block-size", 1456, "Maximum TFTP block size (512 to 65464)")
+	viper.BindPFlag("tftp_block_size", rootCmd.PersistentFlags().Lookup("tftp-block-size"))
 	rootCmd.PersistentFlags().Int("tftp-port", 69, "TFTP server port")
 	rootCmd.PersistentFlags().Bool("tftp-single-port", false, "Enable TFTP single port")
 	rootCmd.PersistentFlags().Int("http-port", 8080, "HTTP server port")

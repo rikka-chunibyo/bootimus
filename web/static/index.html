@@ -1208,10 +1208,11 @@
                     <label>HTTP port
                         <input name="port" type="number" min="1" max="65535" required placeholder="8080">
                     </label>
-                    <button class="btn btn-primary read-ok" type="submit">Download USB image</button>
+                    <label>Boot medium<select name="format"><option value="img">USB disk · BIOS + x64 UEFI</option><option value="iso">CD · BIOS</option><option value="diag">Network diagnostics CD · BIOS</option><option value="dsk">Floppy · BIOS</option><option value="lkrn">GRUB Linux loader · BIOS</option><option value="efi">UEFI x64 loader</option><option value="pxe">Native BIOS PXE loader</option></select></label>
+<button class="btn btn-primary read-ok" type="submit">Download boot media</button>
                 </form>
                 <p id="usb-status" role="status"></p>
-                <p class="usb-note">16 MiB · Legacy BIOS and x64 UEFI · Unsigned · Requires DHCP for the client IP. Use a stable server address or DNS name on a trusted network.</p>
+                <p class="usb-note">USB, CD and floppy use the selected address. Standalone loaders discover Bootimus via DHCP. Unsigned media require Secure Boot off for the client IP. Use a stable server address or DNS name on a trusted network.</p>
                 <p class="usb-note">Write the .img to a spare USB drive in raw or DD mode. <strong>Writing erases the selected drive.</strong> Choose USB from the one-time boot menu. If the server moves, enter its new host and port at boot.</p>
                 <details style="margin-top: 18px;">
                     <summary>Bundled USB images with automatic discovery</summary>
@@ -1478,7 +1479,17 @@
                     <label>Show public images</label>
                 </div>
                 <div class="form-group">
-                    <label>Bootloader Set</label>
+                    <label for="pxe-profile">PXE compatibility</label>
+<select name="pxe_profile" id="pxe-profile"><option value="">Use server default</option><option value="auto">Automatic</option><option value="modern">Modern UEFI x64</option><option value="snp">UEFI x64 · firmware NIC</option><option value="snp-all">UEFI x64 · all firmware NICs</option><option value="signed">Secure Boot · signed native</option><option value="signed-snp">Secure Boot · signed firmware NIC</option><option value="ia32">32-bit UEFI</option><option value="bios">Legacy BIOS · UNDI</option><option value="native">Legacy BIOS · native drivers</option><option value="vintage">Vintage BIOS · keep PXE stack</option><option value="maximum">Maximum compatibility · native PCI</option><option value="custom">Custom bootloader set</option></select>
+<small>Vintage and Maximum use classic 512-byte TFTP for the first loader. Only use unsigned loaders with Secure Boot off.</small>
+<label for="pxe-trial">Try once · expires after 15 minutes or the next menu</label>
+<select name="pxe_trial" id="pxe-trial"><option value="">No trial</option><option value="auto">Automatic</option><option value="modern">Modern UEFI x64</option><option value="snp">UEFI x64 · firmware NIC</option><option value="snp-all">UEFI x64 · all firmware NICs</option><option value="signed">Secure Boot · signed native</option><option value="signed-snp">Secure Boot · signed firmware NIC</option><option value="ia32">32-bit UEFI</option><option value="bios">Legacy BIOS · UNDI</option><option value="native">Legacy BIOS · native drivers</option><option value="vintage">Vintage BIOS · keep PXE stack</option><option value="maximum">Maximum compatibility · native PCI</option><option value="custom">Custom bootloader set</option></select>
+<label class="checkbox-group"><input type="checkbox" name="pxe_no66"> Omit TFTP server option 66</label>
+<label class="checkbox-group"><input type="checkbox" name="pxe_no97"> Omit UUID option 97</label>
+<label class="checkbox-group"><input type="checkbox" name="pxe_broadcast"> Force broadcast PXE replies</label>
+<label class="checkbox-group"><input type="checkbox" name="pxe_text"> Basic text menu and network diagnostics</label>
+<label class="checkbox-group"><input type="checkbox" name="pxe_filter"> Hide known incompatible installers</label>
+</div><div class="form-group"><label>Bootloader Set</label>
                     <select name="bootloader_set" id="edit-bootloader-set-select">
                         <option value="">Default (global setting)</option>
                     </select>

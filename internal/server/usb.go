@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"bootimus/bootloaders"
 	"bootimus/internal/usbboot"
 )
 
@@ -32,6 +33,35 @@ func (s *Server) handleUSBBootstrap(w http.ResponseWriter, r *http.Request) {
 	}
 	if !usbboot.ValidHost(host) || port < 1 || port > 65535 {
 		http.Error(w, "Enter a LAN IPv4 address or DNS name and an HTTP port from 1 to 65535.", http.StatusBadRequest)
+		return
+	}
+	format := q.Get("format")
+	if format != "" && format != "img" {
+		var data []byte
+		var err error
+		switch format {
+		case "dsk", "iso", "diag":
+			data, err = usbboot.Legacy(host, port, format == "dsk", format == "diag")
+			if format == "diag" {
+				format = "iso"
+			}
+		case "pxe", "efi", "lkrn":
+			name := "ipxe." + format
+			if format == "efi" {
+				name = "bootimus.efi"
+			}
+			data, _, err = bootloaders.Resolve("", name)
+		default:
+			http.Error(w, "Unknown format", 400)
+			return
+		}
+		if err != nil {
+			http.Error(w, "Media unavailable", 500)
+			return
+		}
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Disposition", "attachment; filename=bootimus."+format)
+		w.Write(data)
 		return
 	}
 	image, err := usbboot.Image(host, port)

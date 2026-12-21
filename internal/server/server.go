@@ -54,7 +54,7 @@ import (
 	"bootimus/raspberrypi"
 	"bootimus/web"
 
-	"github.com/pin/tftp/v3"
+	"bootimus/internal/tftp"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
@@ -485,10 +485,10 @@ func (s *Server) bootloaderSetManifest(setName string) *bootloaders.Manifest {
 func (s *Server) proxyDHCPClientOptions(mac net.HardwareAddr) proxydhcp.ClientOptions {
 	if s.config.Storage != nil && len(mac) > 0 {
 		if client, err := s.config.Storage.GetClient(mac.String()); err == nil && client != nil {
-			return proxydhcp.ClientOptions{OmitVendor: client.ProxyDHCPNoVendorOption, OmitBootfile: client.ProxyDHCPNoBootfileOption}
+			return proxydhcp.ClientOptions{Profile: client.EffectivePXEProfile(), OmitServer: client.PXENo66, OmitGUID: client.PXENo97, Broadcast: client.PXEBroadcast, OmitVendor: client.ProxyDHCPNoVendorOption, OmitBootfile: client.ProxyDHCPNoBootfileOption}
 		}
 	}
-	return proxydhcp.ClientOptions{}
+	return proxydhcp.ClientOptions{Profile: os.Getenv("BOOTIMUS_PXE_PROFILE")}
 }
 
 // proxyDHCPBootfiles returns the bootfile names proxyDHCP should advertise.
@@ -529,6 +529,16 @@ func (s *Server) bootfilesForSet(setName string) (bios, uefi, arm64 string) {
 
 func (s *Server) effectiveBootloaderSet(clientHWAddr net.HardwareAddr) (string, bool) {
 	globalSet := s.activeBootloaderSetName()
+	var c *models.Client
+	if len(clientHWAddr) > 0 && s.config.Storage != nil {
+		c, _ = s.config.Storage.GetClient(clientHWAddr.String())
+	}
+	switch c.EffectivePXEProfile() {
+	case "signed":
+		return "secureboot-official", true
+	case "signed-snp":
+		return "secureboot-official-snp", true
+	}
 	if len(clientHWAddr) == 0 || s.config.Storage == nil {
 		return globalSet, false
 	}
@@ -1015,7 +1025,15 @@ type tftpRemoteAddrer interface {
 
 type tftpDebugHook struct{}
 
+func transferBlock(stats tftp.TransferStats) string {
+	if b := stats.Opts["blksize"]; b != "" {
+		return b
+	}
+	return "512"
+}
+
 func (tftpDebugHook) OnSuccess(stats tftp.TransferStats) {
+	log.Printf("TFTP: %s block=%s unacknowledged=%d", stats.Filename, transferBlock(stats), max(0, stats.DatagramsSent-stats.DatagramsAcked))
 	log.Printf("TFTP DEBUG: ✓ %s %s sent=%d acked=%d duration=%s mode=%s",
 		stats.RemoteAddr, stats.Filename,
 		stats.DatagramsSent, stats.DatagramsAcked,
@@ -1042,7 +1060,7 @@ func sanitiseTFTPFilename(name string) string {
 	// to option 67. Only repair that exact suffix on known loader names.
 	if base, ok := strings.CutSuffix(name, "\x61\x11"); ok {
 		switch strings.TrimPrefix(base, "/") {
-		case proxydhcp.DefaultBootfileBIOS, proxydhcp.DefaultBootfileUEFI, proxydhcp.DefaultBootfileARM64:
+		case "old.pxe", "boot.pxe", "ipxe.pxe", "ia32.efi", "snponly.efi", "snp.efi", proxydhcp.DefaultBootfileBIOS, proxydhcp.DefaultBootfileUEFI, proxydhcp.DefaultBootfileARM64:
 			return base
 		}
 	}
@@ -1066,6 +1084,12 @@ func (s *Server) serveTFTPFile(filename string, rf io.ReaderFrom) (transferErr e
 	}
 	cleanPath = filepath.ToSlash(cleanPath)
 
+	switch cleanPath {
+	case "old.pxe":
+		cleanPath = "undionly.kkpxe"
+	case "boot.pxe":
+		cleanPath = "ipxe-legacy.pxe"
+	}
 	remote := tftpRemote(rf)
 	// Use the exact request path, not a resolved fallback or basename: the
 	// administrator maps a client-specific kernel request to its client.
@@ -1109,13 +1133,20 @@ func (s *Server) serveTFTPFile(filename string, rf io.ReaderFrom) (transferErr e
 
 # Auto-detect server IP and chain to dynamic menu
 :dhcp
-dhcp
-chain http://%s:%d/inventory?mac=${net0/mac}&cpu=${cpuid/0}&memsize=${memsize}&platform=${platform}&buildarch=${buildarch}&product=${product}&manufacturer=${manufacturer}&serial=${serial}&asset=${asset}&uuid=${uuid}&nic_chip=${net0/chip} || chain http://%s:%d/menu.ipxe?mac=${net0/mac} || goto failed
+isset ${bootimus-ready} && isset ${netX/ip} || dhcp || goto failed
+set longmode unknown
+set pae unknown
+iseq ${buildarch} i386 && goto probe || goto report
+:probe
+cpuid --ext 29 && set longmode yes || set longmode no
+cpuid 6 && set pae yes || set pae no
+:report
+chain http://%s:%d/inventory?mac=${netX/mac}&longmode=${longmode}&pae=${pae}&cpu=${cpuid/0}&memsize=${memsize}&platform=${platform}&buildarch=${buildarch}&product=${product}&manufacturer=${manufacturer}&serial=${serial}&asset=${asset}&uuid=${uuid}&nic_chip=${netX/chip} || chain http://%s:%d/menu.ipxe?mac=${netX/mac} || goto failed
 %s
 :failed
 echo Failed to load boot menu
 echo Server: ${next-server}
-echo MAC: ${net0/mac}
+echo MAC: ${netX/mac}
 echo Press any key to retry...
 prompt
 goto dhcp
@@ -1225,9 +1256,23 @@ goto dhcp
 func (s *Server) newTFTPServer() *tftp.Server {
 	server := tftp.NewServer(s.serveTFTPFile, nil)
 
-	server.SetTimeout(5 * time.Second)
+	server.Classic = func(name string) bool {
+		switch strings.TrimPrefix(sanitiseTFTPFilename(name), "/") {
+		case "old.pxe", "boot.pxe":
+			return true
+		}
+		return os.Getenv("BOOTIMUS_TFTP_CLASSIC") == "true"
+	}
+	timeout := 5
+	if n, e := strconv.Atoi(os.Getenv("BOOTIMUS_TFTP_TIMEOUT")); e == nil && n > 0 && n <= 60 {
+		timeout = n
+	}
+	server.SetTimeout(time.Duration(timeout) * time.Second)
+	if n, e := strconv.Atoi(os.Getenv("BOOTIMUS_TFTP_RETRIES")); e == nil && n > 0 && n <= 30 {
+		server.SetRetries(n)
+	}
 	blockSize := s.config.TFTPBlockSize
-	if blockSize <= 0 {
+	if blockSize < 512 || blockSize > 65464 {
 		blockSize = 1456
 	}
 	server.SetBlockSize(blockSize)
@@ -2079,14 +2124,21 @@ func (s *Server) handleLogsStream(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleAutoexec(w http.ResponseWriter, r *http.Request) {
 	macAddress := r.URL.Query().Get("mac")
 	if macAddress == "" {
-		macAddress = "${net0/mac}"
+		macAddress = "${netX/mac}"
 	}
 
 	log.Printf("autoexec.ipxe requested, chaining to inventory then menu.ipxe")
 
 	script := fmt.Sprintf(`#!ipxe
-dhcp
-chain http://%s:%d/inventory?mac=%s&cpu=${cpuid/0}&memsize=${memsize}&platform=${platform}&buildarch=${buildarch}&product=${product}&manufacturer=${manufacturer}&serial=${serial}&asset=${asset}&uuid=${uuid}&nic_chip=${net0/chip} || chain http://%s:%d/menu.ipxe?mac=%s
+isset ${netX/ip} || dhcp || exit 1
+set longmode unknown
+set pae unknown
+iseq ${buildarch} i386 && goto probe || goto report
+:probe
+cpuid --ext 29 && set longmode yes || set longmode no
+cpuid 6 && set pae yes || set pae no
+:report
+chain http://%s:%d/inventory?mac=%s&longmode=${longmode}&pae=${pae}&cpu=${cpuid/0}&memsize=${memsize}&platform=${platform}&buildarch=${buildarch}&product=${product}&manufacturer=${manufacturer}&serial=${serial}&asset=${asset}&uuid=${uuid}&nic_chip=${netX/chip} || chain http://%s:%d/menu.ipxe?mac=%s
 %s%s`, s.config.ServerAddr, s.config.HTTPPort, macAddress, s.config.ServerAddr, s.config.HTTPPort, macAddress, ipxeLocalBootCheck, ipxeLocalBootTail)
 
 	w.Header().Set("Content-Type", "text/plain")
@@ -2281,7 +2333,7 @@ func (s *Server) handleInventoryReport(w http.ResponseWriter, r *http.Request) {
 	r.ParseForm()
 
 	mac := strings.ToLower(strings.ReplaceAll(r.FormValue("mac"), "-", ":"))
-	if mac == "" || mac == "${net0/mac}" {
+	if mac == "" || mac == "${netX/mac}" || mac == "${net0/mac}" {
 		http.Redirect(w, r, fmt.Sprintf("/menu.ipxe?mac=unknown"), http.StatusTemporaryRedirect)
 		return
 	}
@@ -2317,6 +2369,12 @@ func (s *Server) handleInventoryReport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if r.FormValue("pae") == "no" || r.FormValue("pae") == "yes" {
+		inv.CPU += " PAE=" + r.FormValue("pae")
+	}
+	if lm := r.FormValue("longmode"); inv.BuildArch == "i386" && (lm == "yes" || lm == "no") {
+		inv.CPU += " LM=" + lm
+	}
 	_, err := s.config.Storage.GetClient(mac)
 	isNewClient := err != nil
 	if err := s.config.Storage.SaveHardwareInventory(inv); err != nil {
@@ -2533,6 +2591,11 @@ func (s *Server) renderBootMenuWithDraft(macAddress, remoteAddr string, commit b
 		s.logAndBroadcast("Client %s: next boot blocked: %s", macAddress, result.NextBootBlocked)
 	}
 	result.Script = menu.Build()
+	if commit && profileClient != nil && profileClient.PXETrial != "" {
+		if err := s.config.Storage.ConsumePXETrial(macAddress, profileClient.PXETrialUntil); err != nil {
+			log.Printf("PXE trial cleanup: %v", err)
+		}
+	}
 	return result
 }
 

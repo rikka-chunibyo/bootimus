@@ -72,7 +72,7 @@ func TestARM64ClientWithoutOption93FallsBackToVCI(t *testing.T) {
 
 func TestX64UEFIClient(t *testing.T) {
 	s := testServer(t)
-	for _, arch := range []iana.Arch{iana.EFI_X86_64, iana.EFI_BC, iana.EFI_IA32} {
+	for _, arch := range []iana.Arch{iana.EFI_X86_64, iana.EFI_BC} {
 		req := discover(t, "00:11:22:33:44:55", "PXEClient:Arch:00007:UNDI:003016",
 			dhcpv4.WithOption(dhcpv4.OptClientArch(arch)))
 		_, bootfile, ok := s.buildReply(req)
@@ -162,7 +162,7 @@ func TestHTTPClientGetsBootURL(t *testing.T) {
 		want string
 	}{
 		{iana.EFI_X86_64_HTTP, "http://192.168.203.111:8080/bootimus.efi"},
-		{iana.EFI_X86_HTTP, "http://192.168.203.111:8080/bootimus.efi"},
+		{iana.EFI_X86_HTTP, "http://192.168.203.111:8080/ia32.efi"},
 		{iana.EFI_ARM64_HTTP, "http://192.168.203.111:8080/bootimus-arm64.efi"},
 	}
 	for _, c := range cases {
@@ -377,5 +377,34 @@ func TestBootfileOptionPerClient(t *testing.T) {
 				t.Fatalf("bad reply for %s %v: %+v", mac, kind, ev)
 			}
 		}
+	}
+}
+
+func TestCompatibilityOffers(t *testing.T) {
+	s := testServer(t)
+	const mac = "00:02:e3:4c:b0:48"
+	for profile, want := range map[string]string{"native": "ipxe.pxe", "maximum": "boot.pxe", "vintage": "old.pxe", "snp": "snponly.efi", "snp-all": "snp.efi", "ia32": "ia32.efi"} {
+		s.cfg.ClientOptions = func(net.HardwareAddr) ClientOptions { return ClientOptions{Profile: profile} }
+		req := discover(t, mac, "PXEClient", dhcpv4.WithOption(dhcpv4.OptGeneric(dhcpv4.OptionClientMachineIdentifier, make([]byte, 17))))
+		resp, name, ok := s.buildReply(req)
+		if !ok || name != want || resp.BootFileName != want {
+			t.Fatal(profile, name)
+		}
+		if profile == "maximum" {
+			for _, o := range []dhcpv4.OptionCode{dhcpv4.OptionClientMachineIdentifier, dhcpv4.OptionBootfileName, dhcpv4.OptionTFTPServerName, dhcpv4.OptionVendorSpecificInformation} {
+				if resp.GetOneOption(o) != nil {
+					t.Fatal(o)
+				}
+			}
+		}
+	}
+	s.cfg.ClientOptions = nil
+	req := discover(t, mac, "PXEClient", dhcpv4.WithOption(dhcpv4.OptClientArch(iana.Arch(222), iana.EFI_IA32)))
+	if _, file, _ := s.buildReply(req); file != "ia32.efi" {
+		t.Fatal(file)
+	}
+	req = discover(t, mac, "PXEClient", dhcpv4.WithOption(dhcpv4.OptGeneric(dhcpv4.OptionUserClassInformation, []byte("iPXE"))))
+	if _, file, _ := s.buildReply(req); !strings.HasSuffix(file, "/autoexec.ipxe") {
+		t.Fatal(file)
 	}
 }

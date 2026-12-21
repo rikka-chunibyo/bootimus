@@ -286,7 +286,7 @@ func (s *PostgresStore) UpdateClient(mac string, client *models.Client) error {
 	}
 	err := s.db.Model(&models.Client{}).Where("mac_address = ?", mac).
 		Select("Name", "Description", "Enabled", "ShowPublicImages", "BootloaderSet", "NativeTFTPBootFile", "Static", "ClientGroupID",
-			"BMCProtocol", "IPMIHost", "IPMIPort", "IPMIUsername", "IPMIPassword", "IPMIInsecure", "AutoInstallFile", "AutoInstallChoices", "Variables", "ProxyDHCPNoVendorOption", "ProxyDHCPNoBootfileOption", "SANTargetID", "BootFromSAN", "ProfileID", "UpdatedAt").
+			"BMCProtocol", "IPMIHost", "IPMIPort", "IPMIUsername", "IPMIPassword", "IPMIInsecure", "AutoInstallFile", "AutoInstallChoices", "Variables", "ProxyDHCPNoVendorOption", "ProxyDHCPNoBootfileOption", "PXEProfile", "PXETrial", "PXETrialUntil", "PXENo66", "PXENo97", "PXEBroadcast", "PXEText", "PXEFilter", "SANTargetID", "BootFromSAN", "ProfileID", "UpdatedAt").
 		Updates(client).Error
 	return nativeTFTPWriteError(err)
 }
@@ -1070,4 +1070,8 @@ func (s *PostgresStore) DeleteInventoryHistoryBefore(cutoff time.Time) (int64, e
 
 func (s *PostgresStore) DeleteDiscoveredClientsNotSeenSince(cutoff time.Time) (int64, error) {
 	return deleteDiscoveredClientsNotSeenSince(s.db, cutoff)
+}
+
+func (s *PostgresStore) ConsumePXETrial(mac string, until int64) error {
+	return s.db.Model(&models.Client{}).Where("mac_address = ? AND pxe_trial_until = ?", mac, until).Updates(map[string]any{"pxe_trial": "", "pxe_trial_until": 0}).Error
 }

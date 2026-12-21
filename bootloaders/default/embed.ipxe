@@ -1,59 +1,24 @@
 #!ipxe
-
-echo Bootimus iPXE bootloader
-echo
 set bootimus-embed 1
-
-:netup
-ifstat
-echo
-echo Attempting DHCP on net0...
-dhcp net0 || goto netfail
-
+:retry
+dhcp || goto failed
 set boot-server ${proxydhcp/next-server}
 isset ${boot-server} || set boot-server ${proxydhcp/66:string}
-isset ${boot-server} || set boot-server ${66:string}
 isset ${boot-server} || set boot-server ${next-server}
-
+isset ${boot-server} || set boot-server ${66:string}
 isset ${boot-server} || goto manual
-echo Bootimus server: ${boot-server}
+set bootimus-ready 1
 chain tftp://${boot-server}/autoexec.ipxe ||
-isset ${localboot} && goto localboot ||
-chain http://${boot-server}/menu.ipxe?mac=${net0/mac} ||
-isset ${localboot} && goto localboot ||
-chain http://${boot-server}:8080/menu.ipxe?mac=${net0/mac} ||
-isset ${localboot} && goto localboot ||
-goto manual
-
-:netfail
-echo
-echo === Network setup failed ===
-echo No NIC driver, no link, or DHCP timed out.
-echo Wi-Fi is not supported by iPXE. Try wired or USB Ethernet.
-echo
-goto pause_then_manual
-
+isset ${localboot} && exit 1 ||
+chain http://${boot-server}:8080/autoexec.ipxe?mac=${netX/mac} ||
+isset ${localboot} && exit 1 ||
 :manual
-echo
-echo === Bootimus server not auto-discovered ===
-echo
-echo Enter server (IP or host[:port]), blank for iPXE shell:
-read server
-isset ${server} || goto fallback_shell
-chain http://${server}/menu.ipxe?mac=${net0/mac} ||
-isset ${localboot} && goto localboot ||
-chain http://${server}:8080/menu.ipxe?mac=${net0/mac} ||
-isset ${localboot} && goto localboot ||
-goto manual
-
-:pause_then_manual
-prompt --timeout 5000 Press any key to enter manual mode...
-goto manual
-
-:fallback_shell
-shell
-goto manual
-
-:localboot
-echo Returning to the firmware boot order...
+echo Enter Bootimus host:port or leave blank to retry DHCP
+read target
+isset ${target} || goto retry
+chain http://${target}/autoexec.ipxe?mac=${netX/mac} || goto failed
 exit 1
+:failed
+ifstat
+prompt --timeout 5000 Press a key for shell or wait to retry && shell ||
+goto retry

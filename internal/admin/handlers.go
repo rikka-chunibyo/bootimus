@@ -550,6 +550,13 @@ func (h *Handler) CreateClient(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !models.ValidPXEProfile(client.PXEProfile) || !models.ValidPXEProfile(client.PXETrial) {
+		h.sendJSON(w, 400, Response{Error: "Unknown PXE profile"})
+		return
+	}
+	if client.PXETrial != "" {
+		client.PXETrialUntil = time.Now().Add(15 * time.Minute).Unix()
+	}
 	client.MACAddress = normaliseMAC(client.MACAddress)
 	if client.MACAddress == "" {
 		h.sendJSON(w, http.StatusBadRequest, Response{Success: false, Error: "MAC address is required"})
@@ -679,6 +686,38 @@ func (h *Handler) UpdateClient(w http.ResponseWriter, r *http.Request) {
 	}
 	if noVendor, ok := updates["proxy_dhcp_no_vendor_option"].(bool); ok {
 		client.ProxyDHCPNoVendorOption = noVendor
+	}
+	for _, key := range []string{"pxe_profile", "pxe_trial"} {
+		if v, ok := updates[key].(string); ok {
+			if !models.ValidPXEProfile(v) {
+				h.sendJSON(w, 400, Response{Error: "Unknown PXE profile"})
+				return
+			}
+			if key == "pxe_profile" {
+				client.PXEProfile = v
+			} else {
+				client.PXETrial = v
+				client.PXETrialUntil = 0
+				if v != "" {
+					client.PXETrialUntil = time.Now().Add(15 * time.Minute).Unix()
+				}
+			}
+		}
+	}
+	if v, ok := updates["pxe_no66"].(bool); ok {
+		client.PXENo66 = v
+	}
+	if v, ok := updates["pxe_no97"].(bool); ok {
+		client.PXENo97 = v
+	}
+	if v, ok := updates["pxe_broadcast"].(bool); ok {
+		client.PXEBroadcast = v
+	}
+	if v, ok := updates["pxe_text"].(bool); ok {
+		client.PXEText = v
+	}
+	if v, ok := updates["pxe_filter"].(bool); ok {
+		client.PXEFilter = v
 	}
 	if noBootfile, ok := updates["proxy_dhcp_no_bootfile_option"].(bool); ok {
 		client.ProxyDHCPNoBootfileOption = noBootfile
@@ -5382,6 +5421,16 @@ func (h *Handler) ImportClientsCSV(w http.ResponseWriter, r *http.Request) {
 			client.ProxyDHCPNoVendorOption = toBool(v)
 		} else if existsErr == nil {
 			client.ProxyDHCPNoVendorOption = existing.ProxyDHCPNoVendorOption
+		}
+		if existing != nil {
+			client.PXEProfile = existing.PXEProfile
+			client.PXETrial = existing.PXETrial
+			client.PXETrialUntil = existing.PXETrialUntil
+			client.PXENo66 = existing.PXENo66
+			client.PXENo97 = existing.PXENo97
+			client.PXEBroadcast = existing.PXEBroadcast
+			client.PXEText = existing.PXEText
+			client.PXEFilter = existing.PXEFilter
 		}
 		if v := get(row, "proxy_dhcp_no_bootfile_option"); v != "" {
 			client.ProxyDHCPNoBootfileOption = toBool(v)

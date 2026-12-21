@@ -18,6 +18,8 @@ import (
 )
 
 type MenuBuilder struct {
+	legacyText         bool
+	lowMemory          map[uint]bool
 	images             []models.Image
 	groups             []*models.ImageGroup
 	theme              *models.MenuTheme
@@ -157,6 +159,25 @@ func (s *Server) newMenuBuilder(images []models.Image, macAddress string, nbID u
 		bootAuthURL:        s.bootAuthenticationURL(),
 		bootAccess:         access,
 	}
+	profile := client.EffectivePXEProfile()
+	mb.legacyText = profile == "vintage" || profile == "maximum" || (client != nil && client.PXEText)
+	if client != nil && (mb.legacyText || client.PXEFilter) {
+		if inv, err := s.config.Storage.GetLatestHardwareInventory(macAddress); err == nil && inv != nil {
+			mb.lowMemory = make(map[uint]bool)
+			for i := range mb.images {
+				img := &mb.images[i]
+				if img.ID == nbID || img.ID == access.imageID {
+					continue
+				}
+				if inv.Memory > 0 && mb.bootMemoryCheck(img, img.Size, inv.Memory).Level == "warning" {
+					mb.lowMemory[img.ID] = true
+				}
+				if client.PXEFilter && ((strings.Contains(inv.CPU, "LM=no") && imageArchitecture(img.Filename) == "x86-64") || (inv.Platform == "pcbios" && img.BootMethod == "uki")) {
+					img.Enabled = false
+				}
+			}
+		}
+	}
 	mb.remoteBase, mb.remoteImages = s.remoteImages(images)
 
 	return mb
@@ -182,7 +203,9 @@ func (mb *MenuBuilder) Build() string {
 	} else if mb.nextBootSAN && mb.sanTarget != nil {
 		sb.WriteString("goto san\n\n")
 	}
-	sb.WriteString(mb.appearanceScript())
+	if !mb.legacyText {
+		sb.WriteString(mb.appearanceScript())
+	}
 	sb.WriteString(mb.buildMainMenu())
 	sb.WriteString(mb.buildGroupMenus())
 	sb.WriteString(mb.buildRecoveryMenu())
@@ -262,6 +285,9 @@ func (mb *MenuBuilder) resolveDefaultItem(visibleGroups []*models.ImageGroup, un
 }
 
 func (mb *MenuBuilder) menuTitle() string {
+	if mb.legacyText {
+		return "Bootimus - Legacy mode"
+	}
 	if mb.theme != nil {
 		if title := menuText(mb.theme.Title); title != "" {
 			return title
@@ -322,6 +348,9 @@ func (mb *MenuBuilder) buildMainMenu() string {
 	if mb.bootAccess.session != "" {
 		sb.WriteString("item lock Lock network-boot menu\n")
 	}
+	if mb.legacyText {
+		sb.WriteString("item netdiag Network diagnostics\n")
+	}
 	sb.WriteString("item local Boot from Local Disk\n")
 	sb.WriteString("item shell Drop to iPXE shell\n")
 	sb.WriteString("item reboot Reboot\n")
@@ -338,6 +367,9 @@ func (mb *MenuBuilder) buildMainMenu() string {
 		sb.WriteString(fmt.Sprintf("choose --default %s selected || goto start\n", defaultItem))
 	}
 	sb.WriteString("goto ${selected}\n\n")
+	if mb.legacyText {
+		sb.WriteString(":netdiag\nifstat ||\nroute ||\necho Platform ${platform} - memory ${memsize} - MAC ${netX/mac}\nprompt Press any key ||\ngoto start\n")
+	}
 
 	return sb.String()
 }
@@ -399,6 +431,23 @@ func (mb *MenuBuilder) buildGroupMenus() string {
 }
 
 func (mb *MenuBuilder) writeInstallerItem(sb *strings.Builder, image models.Image) {
+	if mb.legacyText {
+		name := strings.Map(func(r rune) rune {
+			if r < 32 || r > 126 {
+				return '-'
+			}
+			return r
+		}, image.Name)
+		if len(name) > 48 {
+			name = name[:48]
+		}
+		fmt.Fprintf(sb, "item iso%d %s", image.ID, name)
+		if mb.lowMemory[image.ID] {
+			sb.WriteString(" [RAM risk]")
+		}
+		sb.WriteByte('\n')
+		return
+	}
 	fmt.Fprintf(sb, "item iso%d %s", image.ID, image.Name)
 	if !menuAppearance(mb.theme).Compact {
 		fmt.Fprintf(sb, " (%s)", formatSize(image.Size))

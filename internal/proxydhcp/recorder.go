@@ -34,6 +34,7 @@ type Event struct {
 	ReplyTo               string    `json:"reply_to,omitempty"`
 	VendorOptionOmitted   bool      `json:"vendor_option_omitted"`
 	BootfileOptionOmitted bool      `json:"bootfile_option_omitted"`
+	ForceBroadcast        bool      `json:"force_broadcast,omitempty"`
 	RaspberryPi           bool      `json:"raspberry_pi"`
 }
 

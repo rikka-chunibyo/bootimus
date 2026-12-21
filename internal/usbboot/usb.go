@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	_ "embed"
+	"encoding/binary"
 	"fmt"
 	"io"
 	"net/netip"
@@ -75,4 +76,55 @@ func Image(host string, port int) (io.Reader, error) {
 	copy(slot, data+"#")
 	slot[scriptSize-1] = '\n'
 	return io.MultiReader(bytes.NewReader(disk[:start]), bytes.NewReader(slot), bytes.NewReader(disk[start+scriptSize:])), nil
+}
+
+//go:embed boot.iso.gz
+var optical []byte
+
+func Legacy(host string, port int, floppy, diagnostics bool) ([]byte, error) {
+	if !ValidHost(host) || port < 1 || port > 65535 {
+		return nil, fmt.Errorf("invalid endpoint")
+	}
+	z, err := gzip.NewReader(bytes.NewReader(optical))
+	if err != nil {
+		return nil, err
+	}
+	defer z.Close()
+	b, err := io.ReadAll(z)
+	if err != nil {
+		return nil, err
+	}
+	i := bytes.Index(b, marker)
+	data := strings.Replace(script, "@TARGET@", fmt.Sprintf("%s:%d", host, port), 1)
+	if diagnostics {
+		data = strings.Replace(data, ":network", `:diag
+ifstat ||
+dhcp || goto report
+:report
+ifstat ||
+route ||
+echo Client ${netX/mac} IP ${netX/ip} server ${target}
+echo Platform ${platform} architecture ${buildarch} memory ${memsize}
+menu Network diagnostics
+item diag Retry DHCP
+item network Connect to Bootimus
+item leave Return to firmware
+choose action || goto leave
+goto ${action}
+:network`, 1)
+	}
+	if i < 0 || i+scriptSize > len(b) || len(data)+2 > scriptSize {
+		return nil, fmt.Errorf("invalid legacy media")
+	}
+	copy(b[i:], data+"#")
+	if floppy {
+		// Boot catalog entry points at the emulated 1.44 MiB floppy.
+		cat := int(binary.LittleEndian.Uint32(b[17*2048+71:])) * 2048
+		start := int(binary.LittleEndian.Uint32(b[cat+40:])) * 2048
+		if start <= 0 || start+1440*1024 > len(b) {
+			return nil, fmt.Errorf("bad floppy offset")
+		}
+		return b[start : start+1440*1024], nil
+	}
+	return b, nil
 }

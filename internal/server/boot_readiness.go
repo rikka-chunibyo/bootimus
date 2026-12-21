@@ -61,12 +61,15 @@ func (s *Server) handleBootReadiness(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var memory int64
-	var arch, reportedArch string
+	var arch, reportedArch, profile, cpu string
 	if mac := query.Get("mac"); mac != "" {
 		address, err := net.ParseMAC(mac)
 		if err != nil || len(address) != 6 {
 			fail(http.StatusBadRequest, "Invalid client MAC address")
 			return
+		}
+		if c, e := s.config.Storage.GetClient(address.String()); e == nil {
+			profile = c.EffectivePXEProfile()
 		}
 		inventory, err := s.config.Storage.GetLatestHardwareInventory(address.String())
 		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
@@ -74,7 +77,7 @@ func (s *Server) handleBootReadiness(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err == nil {
-			memory, reportedArch = inventory.Memory, inventory.BuildArch
+			memory, reportedArch, cpu = inventory.Memory, inventory.BuildArch, inventory.CPU
 		}
 	}
 	if value := query.Get("ram_gib"); value != "" {
@@ -95,7 +98,12 @@ func (s *Server) handleBootReadiness(w http.ResponseWriter, r *http.Request) {
 		// A 32-bit iPXE build can run on a 64-bit CPU.
 		arch = imageArchitecture(reportedArch)
 		if arch == "x86 (32-bit)" {
-			arch = ""
+			switch {
+			case strings.Contains(cpu, "LM=yes"):
+				arch = "x86-64"
+			case !strings.Contains(cpu, "LM=no"):
+				arch = ""
+			}
 		}
 	}
 
@@ -122,6 +130,26 @@ func (s *Server) handleBootReadiness(w http.ResponseWriter, r *http.Request) {
 	_, remoteImages := s.remoteImages([]models.Image{*image})
 	remoteAssets := remoteImages[image.ID] && image.BootMethod != "nfs" && image.BootMethod != "nbd" && image.BootScript == ""
 	checks := []bootReadinessCheck{archCheck, mb.bootMemoryCheck(image, mediaSize, memory)}
+	if profile == "signed" || profile == "signed-snp" {
+		level, msg := "info", "A signed iPXE loader is selected. Firmware trust and target signatures must still be verified."
+		if image.BootMethod == "kernel" && image.ShimPath == "" && !models.IsWindowsDistro(image.Distro) {
+			level = "warning"
+			msg = "No shim was detected. Check whether the firmware trusts the kernel before using Secure Boot."
+		}
+		checks = append(checks, bootReadinessCheck{"Secure Boot", level, msg})
+	}
+	if strings.Contains(cpu, "PAE=no") {
+		checks = append(checks, bootReadinessCheck{"CPU", "warning", "No PAE detected. Choose a 32-bit kernel that does not require PAE."})
+	}
+	if memory > 0 && memory <= 2*gibibyte {
+		msg := "Prefer a network installer or a supported NFS or NBD boot path to keep the ISO out of RAM."
+		if memory < 512*1024*1024 {
+			msg = "Prefer FreeDOS or small diagnostics. Even a network installer may exceed available RAM."
+		}
+		if image.BootMethod != "nfs" && image.BootMethod != "nbd" {
+			checks[1].Message += " " + msg
+		}
+	}
 	if remoteAssets {
 		checks = append(checks, bootReadinessCheck{"Image file", "info", "This replica serves the boot assets from its primary. Their availability could not be checked locally."})
 	} else if !fileAvailable {

@@ -484,6 +484,12 @@ func (e *Extractor) detectUbuntuDebian(img *iso9660.Image) (*BootFiles, error) {
 	}
 
 	if found := findInstallVariant(img); found != nil {
+		if strings.Contains(found.Kernel, "install.386") {
+			found.Distro = "debian"
+			found.NetbootArch = "i386"
+			resolveNetboot(found)
+			return found, nil
+		}
 		found.Distro = "debian"
 		found.BootParams = ""
 		found.NetbootRequired = true

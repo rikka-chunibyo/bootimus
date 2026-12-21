@@ -86,3 +86,21 @@ test('legacy bootfile preference persists independently of option 43', async ({ 
   await expect(omit).toBeChecked();
   await expect(page.locator('#edit-client-no-vendor-option')).not.toBeChecked();
 });
+
+test('compatibility profile, trial and independent DHCP overrides persist', async ({ page }) => {
+  await loginAsAdmin(page);
+  const mac = randomMAC();
+  await createClientViaUI(page, mac, `vintage-${uniqueSuffix()}`);
+  await page.locator('#clients-table tr.row-clickable', { hasText: mac }).first().click();
+  const edit = page.locator('#client-detail-actions').getByRole('button', { name: 'Edit', exact: true });
+  await edit.click();
+  await page.locator('#pxe-profile').selectOption('vintage');
+  await page.locator('#pxe-trial').selectOption('native');
+  await page.locator('[name="pxe_no97"]').check();
+  await page.locator('#edit-client-form button[type=submit]').click();
+  await expect(page.locator('#edit-client-modal')).toBeHidden();
+  await edit.click();
+  await expect(page.locator('#pxe-profile')).toHaveValue('vintage');
+  await expect(page.locator('#pxe-trial')).toHaveValue('native');
+  await expect(page.locator('[name="pxe_no97"]')).toBeChecked();
+});

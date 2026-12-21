@@ -2246,7 +2246,7 @@ function renderClientTimeline() {
             <div>
                 <span class="timeline-kind">${escapeHtml(TIMELINE_KIND_LABELS[it.kind] || it.kind)}</span><strong>${escapeHtml(it.title || '')}</strong>
                 ${it.detail ? `<div class="timeline-detail">${escapeHtml(it.detail)}</div>` : ''}
-                ${it.stages?.length ? renderPXEAttemptStages(it.stages) : ''}
+                ${it.stages?.length ? renderPXEAttemptStages(it.stages, clientDetailMac) : ''}
             </div>
         </div>`).join('');
 }
@@ -2316,6 +2316,9 @@ async function editClient(mac) {
             form.querySelector('[name="enabled"]').checked = currentClient.enabled || false;
             form.querySelector('[name="show_public_images"]').checked = currentClient.show_public_images !== false;
             form.querySelector('[name="proxy_dhcp_no_vendor_option"]').checked = !!currentClient.proxy_dhcp_no_vendor_option;
+            form.elements.pxe_profile.value = currentClient.pxe_profile || '';
+            form.elements.pxe_trial.value = currentClient.pxe_trial_until > Date.now()/1000 ? currentClient.pxe_trial : '';
+            for (const field of ['pxe_no66', 'pxe_no97', 'pxe_broadcast', 'pxe_text', 'pxe_filter']) form.elements[field].checked = !!currentClient[field];
             form.querySelector('[name="proxy_dhcp_no_bootfile_option"]').checked = !!currentClient.proxy_dhcp_no_bootfile_option;
 
             // BMC / Redfish
@@ -3631,6 +3634,13 @@ function setupForms() {
             show_public_images: formData.get('show_public_images') === 'on',
             bootloader_set: formData.get('bootloader_set') || '',
             proxy_dhcp_no_vendor_option: formData.get('proxy_dhcp_no_vendor_option') === 'on',
+            pxe_profile: formData.get('pxe_profile'),
+            pxe_trial: formData.get('pxe_trial'),
+            pxe_no66: formData.get('pxe_no66') === 'on',
+            pxe_no97: formData.get('pxe_no97') === 'on',
+            pxe_broadcast: formData.get('pxe_broadcast') === 'on',
+            pxe_text: formData.get('pxe_text') === 'on',
+            pxe_filter: formData.get('pxe_filter') === 'on',
             proxy_dhcp_no_bootfile_option: formData.get('proxy_dhcp_no_bootfile_option') === 'on',
             client_group_id: groupIdRaw ? parseInt(groupIdRaw, 10) : null,
             bmc_protocol: formData.get('bmc_protocol') || '',
@@ -4638,10 +4648,12 @@ async function generateBootstrap(event) {
     const params = new URLSearchParams(new FormData(form));
     params.set('host', params.get('host').trim());
     button.disabled = true;
-    status.textContent = 'Preparing bootimus-usb.img…';
+    const format = params.get('format');
+    const filename = format === 'diag' ? 'bootimus-diagnostics.iso' : format === 'img' ? 'bootimus-usb.img' : 'bootimus.' + format;
+    status.textContent = 'Preparing ' + filename + '…';
     try {
-        const ok = await downloadUSBImage('bootimus-usb.img', '/usb/bootstrap?' + params);
-        status.textContent = ok ? `Download started for ${params.get('host')}:${params.get('port')}.` : 'Download failed. Check the server address and port.';
+        const ok = await downloadUSBImage(filename, '/usb/bootstrap?' + params);
+        status.textContent = ok ? (['img','iso','dsk','diag'].includes(format) ? `Download started for ${params.get('host')}:${params.get('port')}.` : 'Loader downloaded · DHCP discovery') : 'Download failed. Check the server address and port.';
     } finally {
         button.disabled = false;
     }
@@ -5085,11 +5097,46 @@ function renderPXEDebug() {
     container.innerHTML = html;
 }
 
-function renderPXEAttemptStages(stages) {
+function pxeAdvice(stages) {
+    const last = stages.at(-1);
+    if (!last) return ['No stages recorded.'];
+    const history = stages.map(s => s.title + ' ' + s.detail).join(' ');
+    const uefi = /\.efi|HTTPClient/i.test(history);
+    if (/menu served/i.test(last.title)) return ['Menu reached. If setup stalls, check memory, installer drivers and the Windows SMB address.'];
+    if (/inventory/i.test(last.title)) return ['Inventory reached. Check boot permissions, image visibility and menu access.'];
+    if (/transfer|loader/i.test(last.title)) {
+        if (last.status === 'error' || /failed/i.test(last.title)) return ['Check TFTP negotiation and the requested file. Try a firmware driver or classic TFTP.', uefi ? 'snp' : 'vintage'];
+        return ['If no menu appeared, try a different network driver. Repeated transfers can indicate an iPXE loop.', uefi ? 'snp' : 'native'];
+    }
+    return ['If there is no loader request, check the DHCP boot fields and network link.', uefi ? 'snp' : 'vintage'];
+}
+
+async function applyPXEAdvice(button, profile, trial) {
+    const mac = button.dataset.mac;
+    if (!confirm(`Apply ${profile} to ${mac}${trial ? ' for one boot' : ''}? This can change the firmware loader.`)) return;
+    button.disabled = true;
+    try {
+        const res = await authFetch(`${API_BASE}/clients?mac=${encodeURIComponent(mac)}`, {
+            method: 'PUT', headers: {'Content-Type':'application/json'},
+            body: JSON.stringify(trial ? {pxe_trial: profile} : {pxe_profile: profile, pxe_trial: ''}),
+        });
+        const result = await res.json();
+        if (!result.success) throw new Error(result.error || 'Register this client first');
+        showAlert('Compatibility settings saved', 'success');
+        loadClients();
+    } catch (e) { showAlert(e.message, 'error'); }
+    finally { button.disabled = false; }
+}
+
+function renderPXEAttemptStages(stages, mac = '') {
+    const [hint, profile] = pxeAdvice(stages);
+    const actions = !mac || !profile || isReadOnly() ? '' : [true, false].map(once =>
+        `<button class="btn btn-sm" data-mac="${escapeHtml(mac)}" onclick="applyPXEAdvice(this, '${profile}', ${once})">${once ? 'Try once' : 'Apply'} · ${profile}</button>`).join(' ');
+
     return `<details class="pxe-stages"><summary>Observed stages</summary><ol>${stages.map(stage =>
         `<li><time datetime="${escapeHtml(stage.time)}">${new Date(stage.time).toLocaleTimeString()}</time>
             <strong>${escapeHtml(stage.title)}</strong>${stage.detail ? ' · ' + escapeHtml(stage.detail) : ''}</li>`
-    ).join('')}</ol></details>`;
+    ).join('')}</ol><p>${escapeHtml(hint)}</p>${actions}</details>`;
 }
 
 let pxeAttemptRequest = 0;
@@ -5111,7 +5158,7 @@ async function loadPXEAttempts(event) {
         target.innerHTML = result.data.length ? result.data.map(attempt =>
             `<div class="pxe-attempt"><strong>${escapeHtml(attempt.last.title)}</strong>
                 <time datetime="${escapeHtml(attempt.start)}">${new Date(attempt.start).toLocaleString()}</time>
-                ${renderPXEAttemptStages(attempt.stages)}</div>`
+                ${renderPXEAttemptStages(attempt.stages, mac)}</div>`
         ).join('') : 'No recent PXE activity for this MAC.';
     } catch (error) {
         if (request === pxeAttemptRequest) target.textContent = error.message;
@@ -5492,7 +5539,11 @@ function renderGetImagesList(filter) {
     if (!container) return;
     const q = (filter || '').trim().toLowerCase();
     let html = '';
-    for (const distro of (isoCatalog.distros || [])) {
+    const vintage = { id: 'debian-i386', name: 'Debian · 32-bit PCs',
+        mirrors: [{region:'Debian archive', base:'https://cdimage.debian.org/mirror/cdimage/archive'}],
+        releases: [{label:'12.15 Bookworm Netinst (i386)', path:'/12.15.0/i386/iso-cd/debian-12.15.0-i386-netinst.iso',
+            sha256:'71506f6fa501d4ad50d0835666f5102e9c9b090123ca2668b995a911009c0a69'}] };
+    for (const distro of [...(isoCatalog.distros || []), vintage]) {
         const matching = (distro.releases || []).filter(r =>
             !q || `${distro.name} ${r.label}`.toLowerCase().includes(q) || distro.id.toLowerCase().includes(q)
         );

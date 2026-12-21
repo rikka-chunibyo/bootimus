@@ -3,6 +3,7 @@ package server
 import (
 	"net"
 	"net/http"
+	"strings"
 	"testing"
 	"unicode/utf8"
 
@@ -62,5 +63,28 @@ func TestPerClientBootfilePreference(t *testing.T) {
 		if got.OmitBootfile != omit || got.OmitVendor {
 			t.Fatalf("option 67=%v: %+v", omit, got)
 		}
+	}
+}
+
+func TestPXETrialSurvivesPreview(t *testing.T) {
+	env := newAccessEnv(t)
+	const mac = "00:02:e3:4c:b0:48"
+	addr, _ := net.ParseMAC(mac)
+	createClient(t, env, &models.Client{MACAddress: mac, Enabled: true})
+	code, body := env.doJSON(http.MethodPut, "/api/clients?mac="+mac, env.admin, map[string]string{"pxe_trial": "vintage", "pxe_profile": "native"})
+	if code != 200 {
+		t.Fatalf("%d %s", code, body)
+	}
+	for _, commit := range []bool{false, true} {
+		if got := env.server.proxyDHCPClientOptions(addr).Profile; got != "vintage" {
+			t.Fatalf("before commit=%v got %q", commit, got)
+		}
+		result := env.server.renderBootMenu(mac, "127.0.0.1:123", commit)
+		if !strings.Contains(result.Script, ":netdiag") {
+			t.Fatal("missing text diagnostics")
+		}
+	}
+	if got := env.server.proxyDHCPClientOptions(addr).Profile; got != "native" {
+		t.Fatalf("after trial got %q", got)
 	}
 }

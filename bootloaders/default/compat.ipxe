@@ -1,0 +1,24 @@
+#!ipxe
+set bootimus-embed 1
+:retry
+dhcp || goto failed
+set boot-server ${proxydhcp/next-server}
+isset ${boot-server} || set boot-server ${proxydhcp/66:string}
+isset ${boot-server} || set boot-server ${next-server}
+isset ${boot-server} || set boot-server ${66:string}
+isset ${boot-server} || goto manual
+set bootimus-ready 1
+chain tftp://${boot-server}/autoexec.ipxe ||
+isset ${localboot} && exit 1 ||
+chain http://${boot-server}:8080/autoexec.ipxe?mac=${netX/mac} ||
+isset ${localboot} && exit 1 ||
+:manual
+echo Enter Bootimus host:port or leave blank to retry DHCP
+read target
+isset ${target} || goto retry
+chain http://${target}/autoexec.ipxe?mac=${netX/mac} || goto failed
+exit 1
+:failed
+ifstat
+prompt --timeout 5000 Press a key for shell or wait to retry && shell ||
+goto retry

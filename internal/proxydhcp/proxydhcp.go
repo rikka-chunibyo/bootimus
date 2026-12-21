@@ -28,7 +28,10 @@ const (
 	httpClientClass = "HTTPClient"
 )
 
-type ClientOptions struct{ OmitVendor, OmitBootfile bool }
+type ClientOptions struct {
+	OmitVendor, OmitBootfile, OmitServer, OmitGUID, Broadcast bool
+	Profile                                                   string
+}
 
 type Config struct {
 	ServerIP        net.IP
@@ -175,6 +178,9 @@ func (s *Server) handle(conn *net.UDPConn, src *net.UDPAddr, req *dhcpv4.DHCPv4,
 	}
 
 	dst := replyAddr(src, req, bootp)
+	if !bootp && ev.ForceBroadcast && req.GatewayIPAddr.IsUnspecified() {
+		dst = &net.UDPAddr{IP: net.IPv4bcast, Port: src.Port}
+	}
 	ev.ReplyTo = dst.String()
 	if _, err := conn.WriteToUDP(resp.ToBytes(), dst); err != nil {
 		log.Printf("proxyDHCP: send reply: %v", err)
@@ -272,13 +278,46 @@ func (s *Server) evaluate(req *dhcpv4.DHCPv4) (*dhcpv4.DHCPv4, Event, bool) {
 		dhcpv4.WithOption(dhcpv4.OptClassIdentifier(classID)),
 	}
 	var options ClientOptions
-	if classID == pxeClientClass && s.cfg.ClientOptions != nil {
+	if s.cfg.ClientOptions != nil {
 		options = s.cfg.ClientOptions(req.ClientHWAddr)
 	}
+	if ev.Arch != int(iana.EFI_ARM64) && ev.Arch != int(iana.EFI_ARM64_HTTP) && !raspberrypi.IsRaspberryPiMAC(req.ClientHWAddr) {
+		switch options.Profile {
+		case "bios":
+			bootfile = "undionly.kpxe"
+		case "native":
+			bootfile = "ipxe.pxe"
+		case "vintage":
+			bootfile = "old.pxe"
+			options.OmitBootfile = true
+			options.OmitGUID = true
+		case "maximum":
+			bootfile = "boot.pxe"
+			options.OmitBootfile = true
+			options.OmitVendor = true
+			options.OmitServer = true
+			options.OmitGUID = true
+		case "modern":
+			bootfile = "bootimus.efi"
+		case "snp":
+			bootfile = "snponly.efi"
+		case "snp-all":
+			bootfile = "snp.efi"
+		case "ia32":
+			bootfile = "ia32.efi"
+		}
+		if strings.TrimLeft(string(req.GetOneOption(dhcpv4.OptionUserClassInformation)), "\x04") == "iPXE" {
+			bootfile = s.httpBootURL("autoexec.ipxe")
+		}
+	}
 	if classID == httpClientClass {
-		bootfile = s.httpBootURL(bootfile)
+		if !strings.HasPrefix(bootfile, "http://") {
+			bootfile = s.httpBootURL(bootfile)
+		}
 	} else {
-		modifiers = append(modifiers, dhcpv4.WithOption(dhcpv4.OptTFTPServerName(s.cfg.ServerIP.String())))
+		if !options.OmitServer {
+			modifiers = append(modifiers, dhcpv4.WithOption(dhcpv4.OptTFTPServerName(s.cfg.ServerIP.String())))
+		}
 		if clientArch(req) == iana.INTEL_X86PC && raspberrypi.IsRaspberryPiMAC(req.ClientHWAddr) {
 			ev.RaspberryPi = true
 			modifiers = append(modifiers, dhcpv4.WithOption(dhcpv4.OptGeneric(dhcpv4.OptionVendorSpecificInformation, []byte("Raspberry Pi Boot"))))
@@ -288,7 +327,7 @@ func (s *Server) evaluate(req *dhcpv4.DHCPv4) (*dhcpv4.DHCPv4, Event, bool) {
 			ev.VendorOptionOmitted = true
 		}
 	}
-	ev.BootfileOptionOmitted = s.cfg.NoBootfileption || options.OmitBootfile
+	ev.BootfileOptionOmitted = classID != httpClientClass && (s.cfg.NoBootfileption || options.OmitBootfile)
 	if !ev.BootfileOptionOmitted {
 		modifiers = append(modifiers, dhcpv4.WithOption(dhcpv4.OptBootFileName(bootfile)))
 	}
@@ -304,7 +343,11 @@ func (s *Server) evaluate(req *dhcpv4.DHCPv4) (*dhcpv4.DHCPv4, Event, bool) {
 	if gw := req.GatewayIPAddr; gw != nil && !gw.IsUnspecified() {
 		resp.SetBroadcast()
 	}
-	if guid := req.GetOneOption(dhcpv4.OptionClientMachineIdentifier); guid != nil {
+	if options.Broadcast {
+		ev.ForceBroadcast = true
+		resp.SetBroadcast()
+	}
+	if guid := req.GetOneOption(dhcpv4.OptionClientMachineIdentifier); guid != nil && !options.OmitGUID {
 		resp.UpdateOption(dhcpv4.OptGeneric(dhcpv4.OptionClientMachineIdentifier, guid))
 	}
 	resp.BootFileName = bootfile
@@ -356,8 +399,9 @@ func (s *Server) effectiveBootfiles(clientHWAddr net.HardwareAddr) (bios, uefi, 
 func (s *Server) bootfileFor(req *dhcpv4.DHCPv4) string {
 	bios, uefi, arm64 := s.effectiveBootfiles(req.ClientHWAddr)
 	switch clientArch(req) {
-	case iana.EFI_IA32, iana.EFI_X86_64, iana.EFI_BC,
-		iana.EFI_X86_HTTP, iana.EFI_X86_64_HTTP, iana.EFI_BC_HTTP:
+	case iana.EFI_IA32, iana.EFI_X86_HTTP:
+		return "ia32.efi"
+	case iana.EFI_X86_64, iana.EFI_BC, iana.EFI_X86_64_HTTP, iana.EFI_BC_HTTP:
 		return uefi
 	case iana.EFI_ARM64, iana.EFI_ARM64_HTTP:
 		return arm64
@@ -368,6 +412,12 @@ func (s *Server) bootfileFor(req *dhcpv4.DHCPv4) string {
 
 func clientArch(req *dhcpv4.DHCPv4) iana.Arch {
 	archs := req.ClientArch()
+	for _, a := range archs {
+		switch a {
+		case iana.INTEL_X86PC, iana.EFI_IA32, iana.EFI_X86_HTTP, iana.EFI_X86_64, iana.EFI_BC, iana.EFI_X86_64_HTTP, iana.EFI_BC_HTTP, iana.EFI_ARM64, iana.EFI_ARM64_HTTP:
+			return a
+		}
+	}
 	if len(archs) > 0 {
 		return archs[0]
 	}
