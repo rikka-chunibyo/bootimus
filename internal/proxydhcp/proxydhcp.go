@@ -205,7 +205,9 @@ func (s *Server) observe(ev Event) {
 
 func requestEvent(req *dhcpv4.DHCPv4) Event {
 	arch := clientArch(req)
+	_, hasArch := archFromVCI(req.ClassIdentifier())
 	ev := Event{
+		ArchKnown:   hasArch || len(req.ClientArch()) > 0,
 		MAC:         req.ClientHWAddr.String(),
 		Transaction: fmt.Sprintf("%x", req.TransactionID[:]),
 		MessageType: req.MessageType().String(),

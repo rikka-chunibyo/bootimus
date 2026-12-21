@@ -51,6 +51,8 @@ done
     tail -n +2 "$scripts_dir/../bootloaders/default/embed.ipxe"
 } > "$build_context/embed.ipxe"
 cp "$scripts_dir/ipxe-http-range.patch" "$build_context/"
+cp "$scripts_dir/ipxe-efi-memory.patch" "$build_context/"
+cp "$scripts_dir/check-bios-loader.sh" "$build_context/"
 "$engine" build --iidfile "$build_context/image.id" --label "org.bootimus.build=$(basename "$build_context")" --build-arg "SECURE_BOOT=$secure_boot" -f "$scripts_dir/Dockerfile.ipxe-modern" "$build_context"
 image_id="$(cat "$build_context/image.id")"
 container_id="$("$engine" create "$image_id")"

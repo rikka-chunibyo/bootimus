@@ -15,7 +15,7 @@ func TestPXEAttemptCorrelatesLoaderAndClientStages(t *testing.T) {
 	const mac = "02:00:00:00:10:01"
 	const address = "192.0.2.25:12345"
 	event := proxydhcp.Event{
-		MAC: mac, VendorClass: "PXEClient", MessageType: "DISCOVER", Transaction: "1234",
+		MAC: mac, ArchKnown: true, Arch: 6, VendorClass: "PXEClient", MessageType: "DISCOVER", Transaction: "1234",
 		Decision: "Sent OFFER for bootimus.efi", Outcome: proxydhcp.OutcomeReplied,
 	}
 	env.server.pxeAttempts.observeDHCP(event)
@@ -37,7 +37,7 @@ func TestPXEAttemptCorrelatesLoaderAndClientStages(t *testing.T) {
 		t.Fatalf("unexpected attempts: %+v", response.Data)
 	}
 	stages := response.Data[0].Stages
-	if len(stages) != 4 || stages[0].Title != "DHCP boot information sent" ||
+	if len(stages) != 4 || stages[0].Arch == nil || *stages[0].Arch != 6 || stages[0].Title != "DHCP boot information sent" ||
 		stages[1].Title != "Bootloader transferred" || !strings.Contains(stages[1].Detail, "matched by client IP") ||
 		stages[2].Title != "Boot menu has no installers" {
 		t.Fatalf("unexpected stages: %+v", stages)

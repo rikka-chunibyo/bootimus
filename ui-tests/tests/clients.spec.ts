@@ -103,4 +103,23 @@ test('compatibility profile, trial and independent DHCP overrides persist', asyn
   await expect(page.locator('#pxe-profile')).toHaveValue('vintage');
   await expect(page.locator('#pxe-trial')).toHaveValue('native');
   await expect(page.locator('[name="pxe_no97"]')).toBeChecked();
+  const saved = page.waitForRequest(r => r.method() === 'PUT' && r.url().includes('/api/clients?mac='));
+  await page.locator('#edit-client-form [name="description"]').fill('Unrelated edit');
+  await page.locator('#edit-client-form button[type=submit]').click();
+  expect((await saved).postDataJSON()).not.toHaveProperty('pxe_trial');
+});
+
+test('hardware distinguishes CPU capability from firmware and gives safe PXE advice', async ({ page }) => {
+  await loginAsAdmin(page);
+  const mac = randomMAC();
+  await createClientViaUI(page, mac, 'compat-' + uniqueSuffix());
+  await page.route('**/api/clients/inventory?*', route => route.fulfill({json: {
+    success: true, data: {platform: 'efi', buildarch: 'i386', cpu: 'PAE=yes LM=yes', memory: 384 * 1024 ** 2}
+  }}));
+  await page.locator('#clients-table tr.row-clickable', { hasText: mac }).first().click();
+  const hw = page.locator('#client-detail-hardware');
+  for (const text of ['UEFI IA32', '64-bit x86', 'PAE yes', '384', 'Low memory', '32-bit UEFI']) await expect(hw).toContainText(text);
+  const profiles = await page.evaluate(() => [0,6,15,7,16,11,19,undefined].map(arch =>
+    (window as any).pxeAdvice([{arch, title:'Bootloader transfer failed', detail:'TFTP bootimus.efi'}])[1] || null));
+  expect(profiles).toEqual(['vintage','ia32','ia32','snp','snp',null,null,null]);
 });

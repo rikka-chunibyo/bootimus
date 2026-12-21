@@ -1141,7 +1141,7 @@ iseq ${buildarch} i386 && goto probe || goto report
 cpuid --ext 29 && set longmode yes || set longmode no
 cpuid 6 && set pae yes || set pae no
 :report
-chain http://%s:%d/inventory?mac=${netX/mac}&longmode=${longmode}&pae=${pae}&cpu=${cpuid/0}&memsize=${memsize}&platform=${platform}&buildarch=${buildarch}&product=${product}&manufacturer=${manufacturer}&serial=${serial}&asset=${asset}&uuid=${uuid}&nic_chip=${netX/chip} || chain http://%s:%d/menu.ipxe?mac=${netX/mac} || goto failed
+chain http://%s:%d/inventory?mac=${netX/mac}&longmode=${longmode}&pae=${pae}&cpu=${cpuid/0}&mem_mib=${memsize}&platform=${platform}&buildarch=${buildarch}&product=${product}&manufacturer=${manufacturer}&serial=${serial}&asset=${asset}&uuid=${uuid}&nic_chip=${netX/chip} || chain http://%s:%d/menu.ipxe?mac=${netX/mac} || goto failed
 %s
 :failed
 echo Failed to load boot menu
@@ -2138,7 +2138,7 @@ iseq ${buildarch} i386 && goto probe || goto report
 cpuid --ext 29 && set longmode yes || set longmode no
 cpuid 6 && set pae yes || set pae no
 :report
-chain http://%s:%d/inventory?mac=%s&longmode=${longmode}&pae=${pae}&cpu=${cpuid/0}&memsize=${memsize}&platform=${platform}&buildarch=${buildarch}&product=${product}&manufacturer=${manufacturer}&serial=${serial}&asset=${asset}&uuid=${uuid}&nic_chip=${netX/chip} || chain http://%s:%d/menu.ipxe?mac=%s
+chain http://%s:%d/inventory?mac=%s&longmode=${longmode}&pae=${pae}&cpu=${cpuid/0}&mem_mib=${memsize}&platform=${platform}&buildarch=${buildarch}&product=${product}&manufacturer=${manufacturer}&serial=${serial}&asset=${asset}&uuid=${uuid}&nic_chip=${netX/chip} || chain http://%s:%d/menu.ipxe?mac=%s
 %s%s`, s.config.ServerAddr, s.config.HTTPPort, macAddress, s.config.ServerAddr, s.config.HTTPPort, macAddress, ipxeLocalBootCheck, ipxeLocalBootTail)
 
 	w.Header().Set("Content-Type", "text/plain")
@@ -2329,6 +2329,24 @@ func (s *Server) recordBoot(mac, imageName string, bootImage *models.Image, remo
 	})
 }
 
+// iPXE reports whole MiB. Preserve the old byte-valued API for external clients.
+func inventoryMemory(mib, legacyBytes string) int64 {
+	value, scale := mib, int64(1<<20)
+	if value == "" {
+		value, scale = legacyBytes, 1
+	}
+	base := 10
+	if strings.HasPrefix(strings.ToLower(value), "0x") {
+		base = 16
+		value = value[2:]
+	}
+	n, err := strconv.ParseUint(value, base, 63)
+	if err != nil || n > uint64((1<<63-1)/scale) {
+		return 0
+	}
+	return int64(n) * scale
+}
+
 func (s *Server) handleInventoryReport(w http.ResponseWriter, r *http.Request) {
 	r.ParseForm()
 
@@ -2340,14 +2358,7 @@ func (s *Server) handleInventoryReport(w http.ResponseWriter, r *http.Request) {
 
 	s.pxeAttempts.observeClient(mac, r.RemoteAddr, pxeStage{Title: "iPXE inventory received", Detail: strings.TrimSpace(r.FormValue("platform") + " " + r.FormValue("buildarch")), Status: timelineStatusOK, order: pxeInventory})
 
-	var memBytes int64
-	if ms := r.FormValue("memsize"); ms != "" {
-		if strings.HasPrefix(ms, "0x") || strings.HasPrefix(ms, "0X") {
-			fmt.Sscanf(ms, "%v", &memBytes)
-		} else {
-			fmt.Sscanf(ms, "%d", &memBytes)
-		}
-	}
+	memBytes := inventoryMemory(r.FormValue("mem_mib"), r.FormValue("memsize"))
 
 	inv := &models.HardwareInventory{
 		MACAddress:   mac,

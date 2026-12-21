@@ -2139,16 +2139,44 @@ async function loadClientDetailHardware(mac) {
     }
 }
 
+function compatibilitySummary(inv) {
+    const arch = inv?.buildarch;
+    const cpu = inv?.cpu || '';
+    const bios = inv?.platform === 'pcbios';
+    const efi = inv?.platform === 'efi';
+    const arm = ['arm64', 'aarch64'].includes(arch);
+    const x64 = ['x86_64', 'amd64'].includes(arch);
+    const ia32 = arch === 'i386';
+    const lm = cpu.match(/\bLM=(yes|no)\b/)?.[1];
+    const pae = cpu.match(/\bPAE=(yes|no)\b/)?.[1];
+    const firmware = bios ? 'Legacy BIOS' : efi ?
+        (arm ? 'UEFI ARM64' : ia32 ? 'UEFI IA32' : x64 ? 'UEFI x64' : 'UEFI') : 'Unknown';
+    const caps = arm ? 'ARM64' : x64 || lm === 'yes' ? '64-bit x86' :
+        lm === 'no' ? '32-bit x86' : 'Unknown';
+    const ram = inv?.memory > 0 ? inv.memory : 0;
+    const rows = [
+        ['Firmware', firmware],
+        ['CPU capabilities', caps + (pae ? ' · PAE ' + pae : '')],
+        ['RAM at boot', ram ? formatBytes(ram) : 'Unknown'],
+        ['Recommended profile', bios ? 'Automatic · try Vintage if BIOS stalls' :
+            efi && ia32 ? '32-bit UEFI' : efi && x64 ? 'Automatic · try firmware NIC if Ethernet fails' : 'Automatic'],
+    ];
+    if (ram && ram <= 2 * 1024 ** 3) rows.push(['Low memory', 'Prefer a network installer that streams packages.']);
+    if (lm === 'no') rows.push(['Installer', pae === 'no' ? 'Use a 32-bit kernel without a PAE requirement.' : 'Use a 32-bit installer.']);
+    return '<h3>Boot compatibility</h3><div class="kv-grid" style="padding: 0 0 12px;">' +
+        kvRows(rows.map(([label, value]) => [label, kvText(value)])) + '</div>';
+}
+
 function renderClientDetailHardware() {
     const container = document.getElementById('client-detail-hardware');
     const inv = clientDetailInventory;
     const rows = INVENTORY_FIELDS.map(([label, key]) => [label, inventoryValue(inv, key)]).filter(([, v]) => v);
     if (!inv || rows.length === 0) {
-        container.innerHTML = '<p style="color: var(--text-secondary); margin: 0;">No hardware inventory yet. It is collected automatically when the client PXE boots.</p>';
+        container.innerHTML = compatibilitySummary(inv) + '<p style="color: var(--text-secondary); margin: 0;">No hardware inventory yet. It is collected automatically when the client PXE boots.</p>';
         return;
     }
     rows.push(['Last seen', inv.created_at ? new Date(inv.created_at).toLocaleString() : '']);
-    container.innerHTML = `<div class="kv-grid" style="padding: 0;">${kvRows(rows.map(([l, v]) => [l, escapeHtml(v)]))}</div>`;
+    container.innerHTML = compatibilitySummary(inv) + `<div class="kv-grid" style="padding: 0;">${kvRows(rows.map(([l, v]) => [l, escapeHtml(v)]))}</div>`;
 }
 
 function toggleClientDetailInventoryHistory() {
@@ -2318,6 +2346,7 @@ async function editClient(mac) {
             form.querySelector('[name="proxy_dhcp_no_vendor_option"]').checked = !!currentClient.proxy_dhcp_no_vendor_option;
             form.elements.pxe_profile.value = currentClient.pxe_profile || '';
             form.elements.pxe_trial.value = currentClient.pxe_trial_until > Date.now()/1000 ? currentClient.pxe_trial : '';
+            form.elements.pxe_trial.dataset.initial = form.elements.pxe_trial.value;
             for (const field of ['pxe_no66', 'pxe_no97', 'pxe_broadcast', 'pxe_text', 'pxe_filter']) form.elements[field].checked = !!currentClient[field];
             form.querySelector('[name="proxy_dhcp_no_bootfile_option"]').checked = !!currentClient.proxy_dhcp_no_bootfile_option;
 
@@ -3635,7 +3664,8 @@ function setupForms() {
             bootloader_set: formData.get('bootloader_set') || '',
             proxy_dhcp_no_vendor_option: formData.get('proxy_dhcp_no_vendor_option') === 'on',
             pxe_profile: formData.get('pxe_profile'),
-            pxe_trial: formData.get('pxe_trial'),
+            // An open form may outlive a consumed trial. Only send intentional changes.
+            pxe_trial: formData.get('pxe_trial') === e.target.elements.pxe_trial.dataset.initial ? undefined : formData.get('pxe_trial'),
             pxe_no66: formData.get('pxe_no66') === 'on',
             pxe_no97: formData.get('pxe_no97') === 'on',
             pxe_broadcast: formData.get('pxe_broadcast') === 'on',
@@ -5100,15 +5130,17 @@ function renderPXEDebug() {
 function pxeAdvice(stages) {
     const last = stages.at(-1);
     if (!last) return ['No stages recorded.'];
-    const history = stages.map(s => s.title + ' ' + s.detail).join(' ');
-    const uefi = /\.efi|HTTPClient/i.test(history);
+    // Keep the original firmware architecture even after iPXE requests a script.
+    const arch = stages.find(stage => Number.isInteger(stage.arch))?.arch;
+    const fallback = arch === 0 ? 'vintage' : [6, 15].includes(arch) ? 'ia32' :
+        [7, 9, 16, 17].includes(arch) ? 'snp' : undefined;
     if (/menu served/i.test(last.title)) return ['Menu reached. If setup stalls, check memory, installer drivers and the Windows SMB address.'];
     if (/inventory/i.test(last.title)) return ['Inventory reached. Check boot permissions, image visibility and menu access.'];
     if (/transfer|loader/i.test(last.title)) {
-        if (last.status === 'error' || /failed/i.test(last.title)) return ['Check TFTP negotiation and the requested file. Try a firmware driver or classic TFTP.', uefi ? 'snp' : 'vintage'];
-        return ['If no menu appeared, try a different network driver. Repeated transfers can indicate an iPXE loop.', uefi ? 'snp' : 'native'];
+        if (last.status === 'error' || /failed/i.test(last.title)) return ['Check TFTP negotiation and the requested file. Try a firmware driver or classic TFTP.', fallback];
+        return ['If no menu appeared, try a different network driver. Repeated transfers can indicate an iPXE loop.', arch === 0 ? 'native' : fallback];
     }
-    return ['If there is no loader request, check the DHCP boot fields and network link.', uefi ? 'snp' : 'vintage'];
+    return ['If there is no loader request, check the DHCP boot fields and network link.', fallback];
 }
 
 async function applyPXEAdvice(button, profile, trial) {

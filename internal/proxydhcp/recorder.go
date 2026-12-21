@@ -23,6 +23,7 @@ type Event struct {
 	Relay                 string    `json:"relay,omitempty"`
 	MAC                   string    `json:"mac"`
 	MessageType           string    `json:"message_type"`
+	ArchKnown             bool      `json:"arch_known"`
 	Arch                  int       `json:"arch"`
 	ArchName              string    `json:"arch_name"`
 	VendorClass           string    `json:"vendor_class"`

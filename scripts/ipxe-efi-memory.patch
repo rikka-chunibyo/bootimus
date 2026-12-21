@@ -1,0 +1,67 @@
+--- a/src/core/memmap_settings.c
++++ b/src/core/memmap_settings.c
+@@ -29,6 +29,53 @@
+ #include <ipxe/init.h>
+ #include <ipxe/settings.h>
+ #include <ipxe/memmap.h>
++
++#ifdef PLATFORM_efi
++#include <stdlib.h>
++#include <ipxe/efi/efi.h>
++
++/* EFI uses MEMMAP_NULL. Count conventional and reclaimable memory for
++ * the installer, without counting MMIO, reserved or runtime pages. */
++static uint64_t bootimus_efi_memory ( void ) {
++	EFI_BOOT_SERVICES *bs = efi_systab->BootServices;
++	EFI_MEMORY_DESCRIPTOR *desc;
++	EFI_STATUS status;
++	UINTN size = 0, key, stride, off;
++	UINT32 version;
++	uint64_t pages = 0;
++	unsigned char *map;
++	int attempt;
++
++	status = bs->GetMemoryMap ( &size, NULL, &key, &stride, &version );
++	for ( attempt = 0 ; attempt < 3 && status == EFI_BUFFER_TOO_SMALL ;
++	      attempt++ ) {
++		if ( size > 1024 * 1024 )
++			return 0;
++		size += 4096;
++		map = malloc ( size );
++		if ( ! map )
++			return 0;
++		status = bs->GetMemoryMap ( &size, (void *) map, &key,
++					    &stride, &version );
++		if ( status == EFI_SUCCESS && stride >= sizeof ( *desc ) ) {
++			for ( off = 0 ; stride <= ( size - off ) ; off += stride ) {
++				desc = (void *) ( map + off );
++				switch ( desc->Type ) {
++				case EfiConventionalMemory:
++				case EfiLoaderCode:
++				case EfiLoaderData:
++				case EfiBootServicesCode:
++				case EfiBootServicesData:
++					pages += desc->NumberOfPages;
++					break;
++				}
++			}
++		}
++		free ( map );
++	}
++	return EFI_PAGES_TO_SIZE ( pages );
++}
++#endif
+ 
+ /** @file
+  *
+@@ -198,6 +245,10 @@
+ 		return -ENOENT;
+ 	}
+ 
++#ifdef PLATFORM_efi
++	if ( setting->tag == MEMMAP_TAG ( 0, 0x100, 0, 1, 1, 20 ) )
++		result = bootimus_efi_memory();
++#endif
+ 	/* Scale result */
+ 	result >>= scale;
+ 

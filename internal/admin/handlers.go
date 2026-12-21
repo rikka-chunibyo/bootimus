@@ -695,7 +695,7 @@ func (h *Handler) UpdateClient(w http.ResponseWriter, r *http.Request) {
 			}
 			if key == "pxe_profile" {
 				client.PXEProfile = v
-			} else {
+			} else if v != client.PXETrial || client.PXETrialUntil <= time.Now().Unix() {
 				client.PXETrial = v
 				client.PXETrialUntil = 0
 				if v != "" {

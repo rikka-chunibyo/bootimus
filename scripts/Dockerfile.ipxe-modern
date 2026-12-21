@@ -9,14 +9,17 @@ RUN curl -fsSLo /tmp/mtools.tar.gz https://ftp.gnu.org/gnu/mtools/mtools-4.0.49.
     ./configure --without-x && make -j2 && make install
 RUN git clone https://github.com/ipxe/ipxe.git /build/ipxe && \
     cd /build/ipxe && git checkout 39a440d082a65a5b8e11e734cd6caf0991b70771
+COPY check-bios-loader.sh /build/check-bios-loader.sh
 COPY ipxe-http-range.patch /build/ipxe-http-range.patch
-RUN cd /build/ipxe && git apply /build/ipxe-http-range.patch
+COPY ipxe-efi-memory.patch /build/ipxe-efi-memory.patch
+RUN cd /build/ipxe && git apply /build/ipxe-http-range.patch /build/ipxe-efi-memory.patch
 COPY embed.ipxe /build/ipxe/src/embed.ipxe
 COPY certificates /build/certificates
 COPY trust.list /build/trust.list
 WORKDIR /build/ipxe/src
 ARG SECURE_BOOT=0
-RUN printf '%s\n' '#define DOWNLOAD_PROTO_HTTPS' '#define PARAM_CMD' '#define FORM_CMD' > config/local/general.h
+RUN printf '%s\n' '#define MEMMAP_SETTINGS' > config/local/settings.h
+RUN printf '%s\n' '#define CONSOLE_CMD' '#define DOWNLOAD_PROTO_HTTPS' '#define PARAM_CMD' '#define FORM_CMD' > config/local/general.h
 RUN case "$SECURE_BOOT" in 0) suffix="" ;; 1) suffix="-sb" ;; *) exit 2 ;; esac && \
     trust="$(cat /build/trust.list)" && \
     make -j2 bin-i386-pcbios/undionly.kpxe "bin-x86_64-efi${suffix}/ipxe-legacy.efi" "bin-x86_64-efi${suffix}/ipxe-legacy.usb" \
@@ -24,6 +27,7 @@ RUN case "$SECURE_BOOT" in 0) suffix="" ;; 1) suffix="-sb" ;; *) exit 2 ;; esac 
     make -j2 CROSS=aarch64-linux-gnu- "bin-arm64-efi${suffix}/ipxe-legacy.efi" \
         EMBED=embed.ipxe TRUST="$trust" CERT="$trust" TRUST_EXT=0 && \
     mkdir /output && \
+    bash /build/check-bios-loader.sh bin-i386-pcbios/undionly.kpxe && \
     cp bin-i386-pcbios/undionly.kpxe /output/undionly.kpxe && \
     cp "bin-x86_64-efi${suffix}/ipxe-legacy.efi" /output/ipxe.efi && \
     cp "bin-x86_64-efi${suffix}/ipxe-legacy.efi" /output/bootimus.efi && \

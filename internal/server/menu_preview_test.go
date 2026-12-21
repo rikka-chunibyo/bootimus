@@ -152,7 +152,7 @@ func TestThemedMenuDraftAndSavedPreview(t *testing.T) {
 		strings.Contains(preview.Script, "Debian (") || strings.Contains(preview.Script, "Ubuntu (") {
 		t.Fatalf("unexpected themed script:\n%s", preview.Script)
 	}
-	if main.Items[0].Label != "Installers:" || main.Items[1].Label != "Debian" ||
+	if len(main.Items) < 5 || main.Items[0].ID != "local" || main.Items[1].Label != "Installers:" || main.Items[2].Label != "Debian" || main.Items[4].Label != "Linux" ||
 		preview.Menu.Screens[1].Title != "Lab Boot - Linux" {
 		t.Fatalf("expected installer above the groups: %+v", preview.Menu.Screens)
 	}

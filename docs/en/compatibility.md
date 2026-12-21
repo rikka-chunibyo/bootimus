@@ -24,3 +24,20 @@ If firmware PXE fails, use the USB generator. The USB disk supports BIOS and x64
 Server tuning applies to all clients. Use `--tftp-block-size` (default 1456), `BOOTIMUS_TFTP_CLASSIC=true`, `BOOTIMUS_TFTP_TIMEOUT` (1–60 seconds) and `BOOTIMUS_TFTP_RETRIES` (1–30). Prefer per-client fallbacks first.
 
 Rebuild loaders and the CD template with `scripts/build-compat.sh`. The USB disk uses `scripts/build-usb-bootstrap.sh`. Both use pinned iPXE sources. License files are in `internal/usbboot/licenses`.
+
+## Reading a client’s boot compatibility summary
+
+Open **Clients**, choose the wired MAC address, and look under **Hardware**.
+The summary uses the last inventory submission. Boot the client again with
+the updated loaders to refresh it. A 32-bit UEFI loader can run on a CPU
+that supports 64-bit instructions.
+
+RAM at boot is an estimate from the firmware memory map. The UEFI figure
+includes memory that the installer can reclaim after leaving boot services.
+Reserved memory can make this smaller than installed RAM. A missing reading
+is shown as unknown. Bootimus sends whole MiB in `mem_mib` and stores bytes.
+The legacy `memsize` API field still accepts bytes.
+
+PXE Debug uses the architecture reported by DHCP before suggesting a
+loader. If that information is missing or unsupported, use Automatic.
+A basic text profile intentionally skips the graphical theme.

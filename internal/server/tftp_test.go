@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"bootimus/internal/models"
@@ -86,5 +87,20 @@ func TestPXETrialSurvivesPreview(t *testing.T) {
 	}
 	if got := env.server.proxyDHCPClientOptions(addr).Profile; got != "native" {
 		t.Fatalf("after trial got %q", got)
+	}
+}
+
+func TestClientSaveDoesNotRenewTrial(t *testing.T) {
+	env := newAccessEnv(t)
+	const mac = "00:02:e3:4c:b0:49"
+	expiry := time.Now().Add(time.Minute).Unix()
+	createClient(t, env, &models.Client{MACAddress: mac, Enabled: true, PXETrial: "vintage", PXETrialUntil: expiry})
+	code, body := env.doJSON(http.MethodPut, "/api/clients?mac="+mac, env.admin, map[string]string{"pxe_trial": "vintage", "description": "updated"})
+	if code != 200 {
+		t.Fatalf("%d %s", code, body)
+	}
+	c, err := env.store.GetClient(mac)
+	if err != nil || c.PXETrialUntil != expiry {
+		t.Fatalf("trial changed, error %v", err)
 	}
 }

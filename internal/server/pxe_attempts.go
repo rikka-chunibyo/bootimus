@@ -30,6 +30,7 @@ const (
 )
 
 type pxeStage struct {
+	Arch   *int      `json:"arch,omitempty"`
 	Time   time.Time `json:"time"`
 	Title  string    `json:"title"`
 	Detail string    `json:"detail,omitempty"`
@@ -105,7 +106,7 @@ func (a *pxeAttempt) add(stage pxeStage) {
 	}
 	if n := len(a.Stages); n > 0 {
 		last := a.Stages[n-1]
-		if last.Title == stage.Title && last.Detail == stage.Detail && last.Status == stage.Status {
+		if last.Title == stage.Title && last.Detail == stage.Detail && last.Status == stage.Status && (last.Arch == stage.Arch || (last.Arch != nil && stage.Arch != nil && *last.Arch == *stage.Arch)) {
 			return
 		}
 	}
@@ -144,7 +145,11 @@ func (r *pxeAttempts) observeDHCP(event proxydhcp.Event) {
 	case proxydhcp.OutcomeFailed:
 		title, status = "DHCP reply failed", timelineStatusFailed
 	}
-	a.add(pxeStage{Time: now, Title: title, Detail: event.Decision, Status: status, order: pxeDHCP})
+	var arch *int
+	if event.ArchKnown {
+		arch = &event.Arch
+	}
+	a.add(pxeStage{Arch: arch, Time: now, Title: title, Detail: event.Decision, Status: status, order: pxeDHCP})
 }
 
 func (r *pxeAttempts) uniqueIP(ip string, now time.Time) (match *pxeAttempt, ambiguous bool) {

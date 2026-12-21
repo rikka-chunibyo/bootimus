@@ -13,7 +13,7 @@ cpuid --ext 29 && set longmode yes || set longmode no
 cpuid 6 && set pae yes || set pae no
 :connect
 echo Connecting to ${target} ...
-chain http://${target}/inventory?mac=${netX/mac}&longmode=${longmode}&pae=${pae}&cpu=${cpuid/0}&memsize=${memsize}&platform=${platform}&buildarch=${buildarch}&product=${product}&manufacturer=${manufacturer}&serial=${serial}&asset=${asset}&uuid=${uuid}&nic_chip=${netX/chip} || goto failed
+chain http://${target}/inventory?mac=${netX/mac}&longmode=${longmode}&pae=${pae}&cpu=${cpuid/0}&mem_mib=${memsize}&platform=${platform}&buildarch=${buildarch}&product=${product}&manufacturer=${manufacturer}&serial=${serial}&asset=${asset}&uuid=${uuid}&nic_chip=${netX/chip} || goto failed
 isset ${localboot} && goto leave ||
 goto failed
 :offline

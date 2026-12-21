@@ -13,9 +13,12 @@ fi
 echo 'a03d85e4c7f9704b8c9001d84dd33a51dc7d98ef9d465988ef4dc82aeff1a87a  src.tgz' | sha256sum -c -
 tar xzf src.tgz --strip-components=1
 patch -p1 <"$root/scripts/ipxe-http-range.patch"
+patch -p1 <"$root/scripts/ipxe-efi-memory.patch"
+printf '#define MEMMAP_SETTINGS\n#define CPUID_SETTINGS\n' >src/config/local/settings.h
 printf '#define CONSOLE_SERIAL\n' >src/config/local/console.h
-printf '#define PARAM_CMD\n#define FORM_CMD\n#define DOWNLOAD_PROTO_HTTPS\n#define CPUID_CMD\n' >src/config/local/general.h
+printf '#define PARAM_CMD\n#define FORM_CMD\n#define DOWNLOAD_PROTO_HTTPS\n#define CPUID_CMD\n#define CONSOLE_CMD\n' >src/config/local/general.h
 make -C src -j"${JOBS:-4}" bin-i386-pcbios/ipxe.lkrn bin-x86_64-efi/ipxe-legacy.efi
+bash "$root/scripts/check-bios-loader.sh" src/bin-i386-pcbios/ipxe.lkrn
 
 # The active FAT16 partition serves both Syslinux and removable-media UEFI.
 lib=${SYSLINUX_LIB:-/usr/lib/syslinux}

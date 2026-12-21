@@ -320,6 +320,14 @@ func (mb *MenuBuilder) buildMainMenu() string {
 		}
 	}
 
+	// iPXE scrolls the selected item into view. Keep the safe default
+	// above the installers so a long list opens on its first page.
+	defaultItem := mb.resolveDefaultItem(visibleGroups, ungroupedImages)
+	const localItem = "item local Boot from Local Disk\n"
+	if defaultItem == "local" {
+		sb.WriteString(localItem)
+	}
+
 	if len(ungroupedImages) > 0 {
 		sb.WriteString("item --gap -- Installers:\n")
 		for _, img := range ungroupedImages {
@@ -351,11 +359,11 @@ func (mb *MenuBuilder) buildMainMenu() string {
 	if mb.legacyText {
 		sb.WriteString("item netdiag Network diagnostics\n")
 	}
-	sb.WriteString("item local Boot from Local Disk\n")
+	if defaultItem != "local" {
+		sb.WriteString(localItem)
+	}
 	sb.WriteString("item shell Drop to iPXE shell\n")
 	sb.WriteString("item reboot Reboot\n")
-	defaultItem := mb.resolveDefaultItem(visibleGroups, ungroupedImages)
-
 	timeoutMs := mb.menuTimeoutMs()
 	if mb.nextBootImageID > 0 && timeoutMs == 0 {
 		timeoutMs = 10000 // 10s override when next boot is set but global timeout is disabled
@@ -368,7 +376,7 @@ func (mb *MenuBuilder) buildMainMenu() string {
 	}
 	sb.WriteString("goto ${selected}\n\n")
 	if mb.legacyText {
-		sb.WriteString(":netdiag\nifstat ||\nroute ||\necho Platform ${platform} - memory ${memsize} - MAC ${netX/mac}\nprompt Press any key ||\ngoto start\n")
+		sb.WriteString(":netdiag\nifstat ||\nroute ||\necho Platform ${platform} - memory ${memsize} MiB - MAC ${netX/mac}\nprompt Press any key ||\ngoto start\n")
 	}
 
 	return sb.String()

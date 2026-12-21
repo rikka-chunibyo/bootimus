@@ -511,3 +511,28 @@ func TestBuildGroupMenusToleratesMissingParent(t *testing.T) {
 		t.Fatalf("expected no reference to the missing parent, got:\n%s", out)
 	}
 }
+
+func TestLocalDefaultAboveInstallers(t *testing.T) {
+	m := testMenuBuilder(nil)
+	m.forceLocalDefault = true
+	for id := uint(1); id <= 30; id++ {
+		m.images = append(m.images, models.Image{ID: id, Name: "Installer", Filename: "test.iso", Enabled: true})
+	}
+	s := m.buildMainMenu()
+	if strings.Count(s, "item local ") != 1 || strings.Index(s, "item local ") >= strings.Index(s, "item iso1 ") || !strings.Contains(s, "choose --default local --timeout 30000") {
+		t.Fatal(s)
+	}
+}
+
+func TestInventoryMemoryUnits(t *testing.T) {
+	for _, tc := range []struct {
+		mib, legacy string
+		want        int64
+	}{
+		{"384", "", 384 << 20}, {"0x800", "", 2 << 30}, {"", "4294967296", 4 << 30}, {"", "", 0}, {"-1", "", 0}, {"9223372036854775807", "", 0}, {"2048bad", "", 0},
+	} {
+		if got := inventoryMemory(tc.mib, tc.legacy); got != tc.want {
+			t.Errorf("%+v got %d", tc, got)
+		}
+	}
+}

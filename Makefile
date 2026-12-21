@@ -120,8 +120,10 @@ test-postgres:
 	BOOTIMUS_TEST_POSTGRES_DSN='$(PG_TEST_DSN)' go test -count=1 -p 1 ./internal/storage/ ./internal/server/ ./internal/admin/
 
 bootloaders:
-	@echo "Building iPXE bootloaders and downloading Secure Boot binaries..."
+	@echo "Building iPXE bootloaders and removable media..."
 	./scripts/build-bootloaders.sh
+	./scripts/build-compat.sh
+	./scripts/build-usb-bootstrap.sh
 
 HOST_ARCH := $(shell uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')
 

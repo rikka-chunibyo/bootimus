@@ -1,6 +1,7 @@
 package scripts
 
 import (
+	"debug/pe"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -212,5 +213,22 @@ func TestBIOSLoaderBuildTargets(t *testing.T) {
 				t.Errorf("%s must explicitly target i386 for %s", name, target)
 			}
 		}
+	}
+}
+
+func TestPackagedEFIArchitecture(t *testing.T) {
+	for _, name := range []string{"bootimus.efi", "snponly.efi", "snp.efi", "ia32.efi"} {
+		f, err := pe.Open(filepath.Join("..", "bootloaders", "default", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := uint16(pe.IMAGE_FILE_MACHINE_AMD64)
+		if name == "ia32.efi" {
+			want = pe.IMAGE_FILE_MACHINE_I386
+		}
+		if f.Machine != want {
+			t.Errorf("%s: machine %#x, want %#x", name, f.Machine, want)
+		}
+		f.Close()
 	}
 }
