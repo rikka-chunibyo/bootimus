@@ -51,19 +51,16 @@ Only admins can run the wizard. Bootimus needs to be the proxyDHCP responder
 to select loaders. These tests use unsigned x86 loaders.
 
 1. Start the wizard and manually network boot the selected computer.
-2. If it stalls, check the latest event. Wait at least 15 seconds after the
-   previous discovery and network boot again. A new firmware DHCP discovery
-   with a different transaction ID advances the profile. Retransmissions and
-   iPXE chain requests do not count as new boots. Firmware that reuses the
-   same ID may need a full power cycle.
-3. Bootimus serves a test menu without installers. When iPXE runs the menu
-   confirmation, Bootimus saves the profile and ends the wizard. If the NIC
-   already runs iPXE, the wizard confirms the menu without changing the profile.
-   Confirmation checks script execution, not keyboard input or OS installation.
+2. If it stalls, select **Next profile** and network boot again. DHCP retries
+   keep the current profile. **Previous profile** steps back.
+3. Press Enter at the test menu to confirm that the display and keyboard work
+   and save the loader. Built-in iPXE needs no loader override. Returning to
+   firmware without confirming leaves the test active. This test does not
+   start an installer or verify OS startup.
 
 **Pause** keeps the test menu in place. **Resume** and **Retry current profile**
 repeat the current step. **Cancel** ends the test without saving a new profile.
-Running, paused and exhausted sessions expire 30 minutes after starting. A
+Running and paused sessions expire 30 minutes after starting. A
 server restart ends unfinished sessions. Normal boot rules, including pending
 Next Boot and disk imaging actions, resume after the wizard ends.
 

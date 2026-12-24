@@ -309,9 +309,17 @@ func (mb *MenuBuilder) bootMemoryCheck(image *models.Image, size, memory int64) 
 	}
 	isoGiB := float64(size) / gibibyte
 	check.Message = fmt.Sprintf("This mode loads the %.2f GiB ISO into RAM, plus memory for the installer.", isoGiB)
-	if memory > 0 && memory <= size {
+	// Advisory allowance for the installer and unpacked initrd.
+	reserve := int64(gibibyte / 2)
+	switch image.Distro {
+	case "proxmox":
+		reserve = gibibyte
+	case "ubuntu":
+		reserve = 3 * gibibyte / 2
+	}
+	if memory > 0 && memory-size < reserve {
 		check.Level = "warning"
-		check.Message = fmt.Sprintf("The %.2f GiB ISO will not fit in %.2f GiB of client RAM with room for the installer. Use a small network installer or a compatible streaming boot mode.", isoGiB, float64(memory)/gibibyte)
+		check.Message = fmt.Sprintf("The %.2f GiB ISO plus an estimated %.2f GiB for startup may exceed %.2f GiB of client RAM. Use a small network installer or a compatible streaming mode.", isoGiB, float64(reserve)/gibibyte, float64(memory)/gibibyte)
 	}
 	return check
 }

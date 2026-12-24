@@ -127,6 +127,7 @@ func (h *Handler) computeSMBPatchFingerprint(img *models.Image) string {
 	}
 	autoInstallContent := h.staticWindowsAutoInstallContent(img)
 	hasher := sha256.New()
+	fmt.Fprintf(hasher, "startnet=v2 port=%d keep_policy=%t legacy_hardware=%t\n", h.smbPort, img.WinPEKeepSMBPolicy, img.WinPELegacyHardware)
 	fmt.Fprintln(hasher, "answer_delivery=wimboot-rendered-v1")
 	fmt.Fprintf(hasher, "share=%s\n", smb.ShareName(img.Filename))
 	fmt.Fprintf(hasher, "addr=%s\nfile=%s\nai_enabled=%v\nai_file=%s\nai_content=", h.serverAddr, img.Filename, img.AutoInstallEnabled, img.AutoInstallFile)
@@ -198,7 +199,7 @@ func (h *Handler) patchWindowsBootWimAt(isoFilename, target string) bool {
 		log.Printf("Windows SMB: cannot update the answer file for %s: %v", isoFilename, err)
 		return false
 	}
-	script := buildStartnetScript(h.serverAddr, shareName, h.smbPort, h.httpPort, isoFilename, autoInstall)
+	script := buildStartnetScript(h.serverAddr, shareName, h.smbPort, img, autoInstall)
 	if err := wimMgr.PatchStartnetCmd(bootWimPath, script); err != nil {
 		log.Printf("Windows SMB: failed to patch boot.wim for %s: %v", isoFilename, err)
 		return false
@@ -309,12 +310,9 @@ func (h *Handler) smbUnpatchAvailable(isoFilename string) bool {
 	return err == nil
 }
 
-func buildStartnetScript(serverAddr, shareName string, smbPort, httpPort int, isoFilename string, autoInstall bool) string {
+func buildStartnetScript(serverAddr, shareName string, smbPort int, img *models.Image, autoInstall bool) string {
 	if smbPort == 0 {
 		smbPort = 445
-	}
-	if httpPort == 0 {
-		httpPort = 8080
 	}
 
 	// NB to use a non-default smb port, windows 11 24H2 (or later) or windows server 2025 (or later) is required.
@@ -330,49 +328,33 @@ if exist x:\drivers (
 
 wpeinit
 
-echo Disabling Windows 11 hardware checks...
+{{if .LegacyHardware}}echo Disabling Windows 11 hardware checks...
 reg add HKLM\SYSTEM\Setup\LabConfig /v BypassTPMCheck /t REG_DWORD /d 1
 reg add HKLM\SYSTEM\Setup\LabConfig /v BypassSecureBootCheck /t REG_DWORD /d 1
 reg add HKLM\SYSTEM\Setup\LabConfig /v BypassRAMCheck /t REG_DWORD /d 1
 
-rem Windows 11 24H2+ WinPE ships with insecure guest auth disabled and SMB
+{{end}}{{if not .KeepSMBPolicy}}rem Windows 11 24H2+ WinPE ships with insecure guest auth disabled and SMB
 rem signing required; guest sessions cannot sign, so mapping the read-only
 rem guest share fails with access denied. Re-enable guest SMB for this
 rem WinPE session only (never touches the installed OS). Must be set before
 rem the Workstation service starts, which is when the parameters are read.
 reg add HKLM\SYSTEM\CurrentControlSet\Services\LanmanWorkstation\Parameters /v AllowInsecureGuestAuth /t REG_DWORD /d 1 /f >nul 2>&1
 reg add HKLM\SYSTEM\CurrentControlSet\Services\LanmanWorkstation\Parameters /v RequireSecuritySignature /t REG_DWORD /d 0 /f >nul 2>&1
-rem Start the SMB client now so the redirector finishes binding to the NIC
+{{end}}rem Start the SMB client now so the redirector finishes binding to the NIC
 rem while we wait for the network below — started any later, the first
 rem mapping attempts fail with transient "System error 53".
 net start Workstation >nul 2>&1
 echo Acquiring DHCP lease...
 ipconfig /renew >nul 2>&1
 
-echo Waiting for network...
-set /a TRIES=0
-:waitnet
-ping -n 1 -w 1000 {{ .ServerAddr }} >nul 2>&1
-if not errorlevel 1 goto netready
-set /a TRIES+=1
-if %TRIES% geq 60 goto netfail
-ping 127.0.0.1 -n 2 >nul 2>&1
-goto waitnet
-:netfail
-echo ERROR: Could not reach {{ .ServerAddr }} after 60 seconds.
-echo Dropping to shell. Try: ipconfig, ping {{ .ServerAddr }}
-echo Type 'exit' to reboot.
-cmd.exe
-exit /b 1
-:netready
-
 echo Connecting to bootimus installation source...
 set /a TRIES=0
 :mapshare
 rem Expected to fail with "System error 53" for the first few tries while the
 rem SMB client stack and the server's 445 path come up — the loop handles it.
-net use Z: \\{{ .ServerAddr }}\{{ .ShareName }} /persistent:no{{ if ne .SmbPort 445 }} /tcpport:{{ .SmbPort }}{{ end }} >nul 2>&1
-if not errorlevel 1 goto mapped
+net use Z: \\{{ .ServerAddr }}\{{ .ShareName }} /persistent:no{{ if ne .SmbPort 445 }} /tcpport:{{ .SmbPort }}{{ end }} > "%TEMP%\bootimus-smb.log" 2>&1
+set "SMB_RC=!ERRORLEVEL!"
+if "!SMB_RC!"=="0" goto mapped
 set /a TRIES+=1
 if %TRIES% geq 30 goto mapfail
 echo Still trying to connect (%TRIES%/30), please wait...
@@ -380,7 +362,10 @@ ping 127.0.0.1 -n 4 >nul 2>&1
 goto mapshare
 :mapfail
 echo.
-echo ERROR: Failed to connect to \\{{ .ServerAddr }}\{{ .ShareName }} after 90 seconds (SMB port {{ .SmbPort }})
+echo ERROR: Failed to connect to \\{{ .ServerAddr }}\{{ .ShareName }} after 30 attempts (SMB port {{ .SmbPort }}, net use exit code !SMB_RC!)
+type "%TEMP%\bootimus-smb.log"
+ipconfig
+echo Check the NIC driver, DHCP lease, server address and SMB guest policy.
 echo Dropping to shell for debugging. Try: net use Z: \\{{ .ServerAddr }}\{{ .ShareName }} /persistent:no{{ if ne .SmbPort 445 }} /tcpport:{{ .SmbPort }}{{ end }}
 echo Type 'exit' to reboot.
 cmd.exe
@@ -427,11 +412,13 @@ if !ERRORLEVEL! neq 0 (
 
 	var buf bytes.Buffer
 	err := scriptTemplate.Execute(&buf, &struct {
-		ServerAddr  string
-		ShareName   string
-		SmbPort     int
-		AutoInstall bool
+		ServerAddr                    string
+		ShareName                     string
+		SmbPort                       int
+		AutoInstall                   bool
+		LegacyHardware, KeepSMBPolicy bool
 	}{
+		LegacyHardware: img.WinPELegacyHardware, KeepSMBPolicy: img.WinPEKeepSMBPolicy,
 		ServerAddr:  serverAddr,
 		ShareName:   shareName,
 		SmbPort:     smbPort,
@@ -1188,6 +1175,12 @@ func (h *Handler) UpdateImage(w http.ResponseWriter, r *http.Request) {
 			h.sendJSON(w, http.StatusBadRequest, Response{Success: false, Error: err.Error()})
 			return
 		}
+	}
+	if value, ok := updates["winpe_keep_smb_policy"].(bool); ok {
+		image.WinPEKeepSMBPolicy = value
+	}
+	if value, ok := updates["winpe_legacy_hardware"].(bool); ok {
+		image.WinPELegacyHardware = value
 	}
 	if value, exists := updates["boot_menu_exempt"]; exists {
 		exempt, ok := value.(bool)

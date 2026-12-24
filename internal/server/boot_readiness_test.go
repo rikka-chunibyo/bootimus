@@ -149,3 +149,13 @@ func TestExistingWindowsExtractionChecksWIMAndNamedAssets(t *testing.T) {
 		t.Fatalf("expected only missing SDI, got %v", missing)
 	}
 }
+
+func TestProxmoxStartupHeadroom(t *testing.T) {
+	mb := &MenuBuilder{}
+	img := &models.Image{Distro: "proxmox", Filename: "pve.iso", BootMethod: "kernel"}
+	for ram, level := range map[int64]string{0: "info", 2 * gibibyte: "warning", 4 * gibibyte: "info"} {
+		if got := mb.bootMemoryCheck(img, 1706178560, ram); got.Level != level {
+			t.Fatalf("RAM %d: %+v", ram, got)
+		}
+	}
+}

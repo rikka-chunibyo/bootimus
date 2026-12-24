@@ -173,6 +173,8 @@ func copyImageMetadata(dst *models.Image, src models.Image, groupID *uint, bootP
 	dst.Enabled = src.Enabled
 	dst.Public = src.Public
 	dst.BootMenuExempt = src.BootMenuExempt
+	dst.WinPEKeepSMBPolicy = src.WinPEKeepSMBPolicy
+	dst.WinPELegacyHardware = src.WinPELegacyHardware
 	dst.BootPasswordRequired = src.BootPasswordRequired
 	dst.BootPasswordHash = bootPasswordHash
 	dst.BootPasswordRevision = src.BootPasswordRevision

@@ -106,7 +106,7 @@ cat "$2"
 	}
 	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
 	for _, host := range []string{"10.0.1.42", "10.0.1.37"} {
-		data := buildStartnetScript(host, "test", 445, 8080, img.Filename, false)
+		data := buildStartnetScript(host, "test", 445, &img, false)
 		// A re-patch replaces the file, even when both addresses have equal length.
 		if err := os.WriteFile(wim+".new", []byte(data), 0600); err != nil {
 			t.Fatal(err)

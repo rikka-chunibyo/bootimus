@@ -21,17 +21,17 @@ type wizardRegistry struct {
 	sessions map[string]*wizardSession
 }
 type wizardSession struct {
-	State                string   `json:"state"`
-	Stage                string   `json:"stage"`
-	Plan                 []string `json:"plan,omitempty"`
-	Attempt              int      `json:"attempt"`
-	Expires              int64    `json:"expires,omitempty"`
-	original, xid, token string
-	last                 time.Time
+	State           string   `json:"state"`
+	Stage           string   `json:"stage"`
+	Plan            []string `json:"plan,omitempty"`
+	Attempt         int      `json:"attempt"`
+	Expires         int64    `json:"expires,omitempty"`
+	original, token string
+	awaiting        bool
 }
 
 func (w *wizardSession) active() bool {
-	return w != nil && (w.State == "running" || w.State == "paused" || w.State == "exhausted")
+	return w != nil && (w.State == "running" || w.State == "paused")
 }
 func (r *wizardRegistry) current(mac string) *wizardSession {
 	w := r.sessions[mac]
@@ -71,7 +71,8 @@ func (r *wizardRegistry) offer(e proxydhcp.Event, ipxe bool) string {
 	// A NIC with iPXE in ROM needs no firmware loader. Do not record
 	// an untested override, or count a second DHCP exchange as a reboot.
 	if ipxe {
-		if w.Attempt == 0 {
+		if w.Attempt == 0 || w.Plan[0] == "direct" {
+			w.awaiting = false
 			w.Plan = []string{"direct"}
 			w.Attempt = 1
 			w.Stage = "Built-in iPXE detected"
@@ -89,30 +90,14 @@ func (r *wizardRegistry) offer(e proxydhcp.Event, ipxe bool) string {
 	if strings.HasPrefix(e.VendorClass, "HTTPClient") && len(plan) > 3 {
 		plan = plan[:3]
 	}
-	now := time.Now()
-	if w.xid == "" && w.Attempt > 0 {
-		w.last = now
-		w.xid = e.Transaction
-	}
-	if w.Attempt == 0 || !slices.Equal(w.Plan, plan) {
+	// DHCP retries can use a fresh transaction ID. Only the operator
+	// can tell when a loader has stalled and a different one is needed.
+	if !slices.Equal(w.Plan, plan) {
 		w.Plan = plan
 		w.Attempt = 1
-		w.xid = e.Transaction
-		w.last = now
-		w.token = ""
-	} else if e.MessageType == "DISCOVER" && e.Transaction != w.xid && now.Sub(w.last) >= 15*time.Second {
-		// A retransmit, the 4011 exchange and the iPXE chain are one attempt.
-		if w.Attempt == len(plan) {
-			w.State = "exhausted"
-			w.Stage = "No confirmed menu. Retry or cancel."
-			w.token = ""
-			return ""
-		}
-		w.Attempt++
-		w.xid = e.Transaction
-		w.last = now
 		w.token = ""
 	}
+	w.awaiting = false
 	w.Stage = "Firmware requested a loader"
 	return w.Plan[w.Attempt-1]
 }
@@ -191,26 +176,35 @@ func (s *Server) handleWizard(w http.ResponseWriter, r *http.Request) {
 	case "cancel":
 		delete(reg.sessions, mac)
 		session = nil
-	case "pause", "resume", "retry":
+	case "pause", "resume", "retry", "next", "previous":
 		if !session.active() {
 			fail(409, "This session has ended.")
 			return
 		}
 		switch cmd.Action {
+		case "previous", "next":
+			step := session.Attempt + 1
+			if cmd.Action == "previous" {
+				step = session.Attempt - 1
+			}
+			if session.State != "running" || step < 1 || step > len(session.Plan) {
+				fail(409, "No such profile in the current test.")
+				return
+			}
+			session.Attempt = step
+			session.Stage = "Waiting for firmware PXE"
 		case "pause":
 			session.State = "paused"
 			session.Stage = "Paused. Test menu only."
 		case "resume":
 			session.State = "running"
 			session.Stage = "Waiting for firmware PXE"
-			session.xid = ""
 		case "retry":
 			session.State = "running"
 			session.Stage = "Waiting to repeat this profile"
-			session.xid = ""
 		}
 		session.token = ""
-		session.last = time.Now()
+		session.awaiting = true
 	default:
 		fail(400, "Unknown action.")
 		return
@@ -239,17 +233,20 @@ func (s *Server) wizardMenu(mac string) string {
 	if !w.active() {
 		return ""
 	}
-	if w.State != "running" || w.Attempt == 0 {
+	if w.State != "running" || w.Attempt == 0 || w.awaiting {
 		return "#!ipxe\nset localboot 1\necho Bootimus compatibility test - no installer will start. Check the admin panel.\nprompt Press any key to return to firmware\nexit\n"
 	}
 	var token [16]byte
 	rand.Read(token[:])
 	w.token = hex.EncodeToString(token[:])
-	w.Stage = "Test menu sent. Waiting for iPXE confirmation"
+	w.Stage = "Test menu sent. Press Enter on the test PC to confirm"
 	return fmt.Sprintf(`#!ipxe
 set localboot 1
 menu Bootimus compatibility test - %s
-item stop Return to firmware
+item confirm Confirm display and keyboard
+item stop Return to firmware without saving
+choose --default confirm answer || exit
+iseq ${answer} confirm || exit
 chain http://%s:%d/wizard-confirm.ipxe?mac=%s&token=%s || goto failed
 exit
 :failed

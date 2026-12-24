@@ -2601,6 +2601,12 @@
                     <label class="checkbox-group"><input type="checkbox" id="image-props-remove-boot-password"> Remove the image password</label>
                 </div>
                 <div class="form-group">
+                    <fieldset id="winpe-policy" hidden>
+                        <legend>Windows Setup</legend>
+                        <label class="checkbox-group"><input type="checkbox" id="winpe-keep-policy"> Keep WinPE SMB security settings</label>
+                        <label class="checkbox-group"><input type="checkbox" id="winpe-legacy"> Skip TPM, Secure Boot and RAM checks during setup</label>
+                        <p>By default WinPE allows unsigned guest SMB for the Bootimus share. Use only on trusted networks. Keeping Windows defaults may prevent access. Save changes before re-patching SMB.</p>
+                    </fieldset>
                     <label class="checkbox-group"><input type="checkbox" id="image-props-boot-menu-exempt"> Show on locked boot menu</label>
                     <small>Skip the global menu password for this image only. Its own image password and client/profile visibility still apply. Shell, tools and other images remain locked.</small>
                 </div>

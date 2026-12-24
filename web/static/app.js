@@ -5151,11 +5151,13 @@ async function showWizard(panel, mac, action = '') {
         if (version !== panel.version) return;
         if (!result.success) throw new Error(result.error || 'Could not read compatibility settings.');
         const {state, plan = [], attempt, stage, expires} = result.data;
-        const active = ['running','paused','exhausted'].includes(state);
+        const active = ['running','paused'].includes(state);
         const button = (key, label, primary = false) =>
             '<button type="button" class="btn btn-sm' + (primary ? ' btn-primary' : '') + '" data-test-action="' + key + '">' + label + '</button>';
         const buttons = active ? [
             state === 'running' ? button('pause','Pause') : state === 'paused' ? button('resume','Resume',true) : '',
+            state === 'running' && attempt > 1 ? button('previous','Previous profile') : '',
+            state === 'running' && attempt && attempt < plan.length ? button('next','Next profile',true) : '',
             button('retry','Retry current profile'), button('cancel','Cancel')
         ] : [button('start', result.restore || state === 'success' ? 'Test Again' : 'Start Compatibility Wizard', true),
              result.restore ? button('restore','Restore Original Settings') : ''];
@@ -5163,7 +5165,7 @@ async function showWizard(panel, mac, action = '') {
         const last = result.stages?.at(-1);
         const view = '<div class="toolbar" style="flex-wrap:wrap">' + buttons.join('') + '</div>' +
             (state !== 'idle' ? '<strong>' + escapeHtml(status) + '</strong> · ' + escapeHtml(stage) : '') +
-            (active ? '<p>PXE boot ' + escapeHtml(mac) + ' manually. Allow 15 seconds between attempts. Expires at ' +
+            (active ? '<p>PXE boot ' + escapeHtml(mac) + ' manually. Press Enter at the test menu to save. If boot stalls, select Next profile if available and PXE boot again. Expires at ' +
                 new Date(expires * 1000).toLocaleTimeString() + '.</p>' +
                 (last ? '<p>Latest event · ' + escapeHtml(last.title) + ' · ' + escapeHtml(last.detail || '') + '</p>' : '') +
                 (!result.proxy ? '<p>ProxyDHCP is offline. Bootimus cannot change the advertised loader.</p>' : '') : '') +
@@ -6666,6 +6668,9 @@ async function showImagePropertiesModal(filename, opts) {
     document.getElementById('image-props-enabled').checked = img.enabled;
     document.getElementById('image-props-public').checked = img.public;
     document.getElementById('image-props-boot-password').value = '';
+    document.getElementById('winpe-policy').hidden = !isWindowsFamily(img.distro) && !filenameLooksWindows(img.filename || '');
+    document.getElementById('winpe-keep-policy').checked = !!img.winpe_keep_smb_policy;
+    document.getElementById('winpe-legacy').checked = !!img.winpe_legacy_hardware;
     document.getElementById('image-props-boot-menu-exempt').checked = img.boot_menu_exempt === true;
     document.getElementById('image-props-remove-boot-password').checked = false;
     document.getElementById('image-props-boot-password-status').textContent = img.boot_password_required ? 'Password set.' : 'No password set.';
@@ -7192,6 +7197,8 @@ async function saveImageProperties(opts) {
         enabled: enabled,
         public: isPublic,
         auto_install_file: autoInstallFile,
+        winpe_keep_smb_policy: document.getElementById('winpe-keep-policy').checked,
+        winpe_legacy_hardware: document.getElementById('winpe-legacy').checked,
         boot_menu_exempt: document.getElementById('image-props-boot-menu-exempt').checked,
     };
 

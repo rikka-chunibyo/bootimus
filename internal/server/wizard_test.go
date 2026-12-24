@@ -38,7 +38,7 @@ func TestWizardLifecycle(t *testing.T) {
 	if s.wizard.offer(event, false) != "bios" {
 		t.Fatal("wrong start")
 	}
-	w.last = time.Now().Add(-time.Minute)
+
 	if s.wizard.offer(event, false) != "bios" {
 		t.Fatal("duplicate advanced")
 	}
@@ -46,6 +46,18 @@ func TestWizardLifecycle(t *testing.T) {
 	if s.wizard.offer(event, true) != "" || w.Attempt != 1 {
 		t.Fatal("chain advanced")
 	}
+	if s.wizard.offer(event, false) != "bios" {
+		t.Fatal("transaction change advanced")
+	}
+	action("next")
+	if strings.Contains(s.wizardMenu(mac), "wizard-confirm") {
+		t.Fatal("stale request could save next profile")
+	}
+	action("previous")
+	if w.Attempt != 1 {
+		t.Fatal("previous failed")
+	}
+	action("next")
 	if s.wizard.offer(event, false) != "native" {
 		t.Fatal("no fallback")
 	}
@@ -54,7 +66,7 @@ func TestWizardLifecycle(t *testing.T) {
 		t.Fatal("paused")
 	}
 	action("resume")
-	w.last = time.Now().Add(-time.Minute)
+
 	event.Transaction = "three"
 	if s.wizard.offer(event, false) != "native" {
 		t.Fatal("resume advanced")
@@ -85,6 +97,9 @@ func TestWizardLifecycle(t *testing.T) {
 		s.confirmWizard(res, httptest.NewRequest("GET", "/wizard-confirm.ipxe?mac="+mac+"&token="+token, nil))
 		return res.Code
 	}
+	if !strings.Contains(test.Script, "choose --default confirm answer || exit\niseq ${answer} confirm || exit\nchain ") {
+		t.Fatal(test.Script)
+	}
 	token := w.token
 	if token == "" || confirm("wrong") != 404 || confirm(token) != 200 || confirm(token) != 404 {
 		t.Fatal("confirmation failed")
@@ -111,29 +126,17 @@ func TestWizardAttemptBoundaries(t *testing.T) {
 	w := &wizardSession{State: "running", Expires: time.Now().Add(time.Minute).Unix()}
 	reg := wizardRegistry{sessions: map[string]*wizardSession{mac: w}}
 	ev := proxydhcp.Event{MAC: mac, MessageType: "DISCOVER", Arch: 7, ArchKnown: true}
-	for i, want := range []string{"modern", "snp", "snp-all", "efi-classic", "efi-minimal", ""} {
+	for i := 0; i < 10; i++ {
 		ev.Transaction = string(rune('A' + i))
-		w.last = time.Now().Add(-time.Minute)
-		if got := reg.offer(ev, false); got != want {
-			t.Fatalf("step %d: %q, want %q", i, got, want)
+		if reg.offer(ev, false) != "modern" {
+			t.Fatal("retry changed profile")
 		}
-		if i == 0 {
-			ev.Transaction = "immediate"
-			if got := reg.offer(ev, false); got != want {
-				t.Fatal("rapid retry advanced")
-			}
-			ev.MessageType = "REQUEST"
-			w.last = time.Now().Add(-time.Minute)
-			if got := reg.offer(ev, false); got != want {
-				t.Fatal("DHCP request advanced")
-			}
-			ev.MessageType = "DISCOVER"
+		ev.MessageType = "REQUEST"
+		if reg.offer(ev, false) != "modern" {
+			t.Fatal("request changed profile")
 		}
+		ev.MessageType = "DISCOVER"
 	}
-	if w.State != "exhausted" {
-		t.Fatal(w.State)
-	}
-	w.State = "running"
 	ev.Arch = 6
 	if got := reg.offer(ev, false); got != "ia32" {
 		t.Fatal("did not switch architecture")

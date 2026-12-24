@@ -501,6 +501,8 @@ type Image struct {
 	BootParams            string         `json:"boot_params,omitempty"`
 	SquashfsPath          string         `json:"squashfs_path,omitempty"`
 	ShimPath              string         `json:"shim_path,omitempty"`
+	WinPEKeepSMBPolicy    bool           `json:"winpe_keep_smb_policy"`
+	WinPELegacyHardware   bool           `json:"winpe_legacy_hardware"`
 	KernelOverride        string         `json:"kernel_override,omitempty"`
 	InitrdOverride        string         `json:"initrd_override,omitempty"`
 	BootScript            string         `gorm:"type:text" json:"boot_script,omitempty"`

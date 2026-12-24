@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"bootimus/internal/models"
 	"strings"
 	"testing"
 )
@@ -17,7 +18,7 @@ func TestBuildStartnetScriptUnattendLookup(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			script := buildStartnetScript("10.0.0.1", "win11", 445, 8080, "Win11.iso", c.autoInstall)
+			script := buildStartnetScript("10.0.0.1", "win11", 445, &models.Image{}, c.autoInstall)
 			if script == "" {
 				t.Fatal("expected a rendered startnet.cmd")
 			}
@@ -44,5 +45,19 @@ func TestBuildStartnetScriptUnattendLookup(t *testing.T) {
 				t.Errorf("expected the share path in the script:\n%s", script)
 			}
 		})
+	}
+}
+
+func TestWinPEStartupPolicy(t *testing.T) {
+	img := &models.Image{}
+	script := buildStartnetScript("192.0.2.1", "test", 445, img, false)
+	if strings.Contains(script, "ping 192.0.2.1") || strings.Contains(script, "LabConfig") || !strings.Contains(script, "AllowInsecureGuestAuth") || !strings.Contains(script, `type "%TEMP%\bootimus-smb.log"`) {
+		t.Fatal("unexpected default startup policy or diagnostics")
+	}
+	img.WinPEKeepSMBPolicy = true
+	img.WinPELegacyHardware = true
+	script = buildStartnetScript("192.0.2.1", "test", 445, img, false)
+	if !strings.Contains(script, "LabConfig") || strings.Contains(script, "AllowInsecureGuestAuth") || strings.Contains(script, "RequireSecuritySignature") {
+		t.Fatal("ignored per-image policy")
 	}
 }

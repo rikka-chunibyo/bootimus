@@ -228,8 +228,8 @@ func (mb *MenuBuilder) buildDiskImagingSection() string {
 	if !hasInitrdParam(params) {
 		params = strings.TrimSpace("initrd=initrd " + params)
 	}
-	sb.WriteString(fmt.Sprintf("kernel %s %s\n", mb.diskBoot.KernelURL, params))
-	sb.WriteString(fmt.Sprintf("initrd --name initrd %s\n", mb.diskBoot.InitrdURL))
+	sb.WriteString(fmt.Sprintf("kernel %s %s || goto failed\n", mb.diskBoot.KernelURL, params))
+	sb.WriteString(fmt.Sprintf("initrd --name initrd %s || goto failed\n", mb.diskBoot.InitrdURL))
 	sb.WriteString("boot || goto failed\n\n")
 	return sb.String()
 }
@@ -496,16 +496,16 @@ func (mb *MenuBuilder) buildImageBootSections() string {
 		switch img.BootMethod {
 		case "nbd":
 			sb.WriteString("echo Using NBD (Network Block Device) mount...\n")
-			sb.WriteString(fmt.Sprintf("kernel http://%s:%d/bootenv/vmlinuz-lts\n", mb.serverAddr, mb.httpPort))
-			sb.WriteString(fmt.Sprintf("initrd http://%s:%d/bootenv/initramfs-bootimus\n", mb.serverAddr, mb.httpPort))
+			sb.WriteString(fmt.Sprintf("kernel http://%s:%d/bootenv/vmlinuz-lts || goto failed\n", mb.serverAddr, mb.httpPort))
+			sb.WriteString(fmt.Sprintf("initrd http://%s:%d/bootenv/initramfs-bootimus || goto failed\n", mb.serverAddr, mb.httpPort))
 			sb.WriteString(fmt.Sprintf("imgargs vmlinuz-lts init=/init iso=%s server=%s nbdport=10809 console=tty0 console=ttyS0\n", encodedFilename, mb.serverAddr))
 			sb.WriteString("boot || goto failed\n")
 
 		case "nfs":
 			sb.WriteString("echo Using NFS root (streamed, low memory)...\n")
 			nfsPath := strings.TrimSuffix(img.Filename, filepath.Ext(img.Filename))
-			sb.WriteString(fmt.Sprintf("kernel http://%s:%d/boot/%s/vmlinuz initrd=initrd root=/dev/nfs boot=casper netboot=nfs nfsroot=%s:/%s/iso,vers=3,tcp,port=%d,mountport=%d,nolock ip=dhcp\n", mb.serverAddr, mb.httpPort, cacheDir, mb.serverAddr, nfsPath, mb.nfsPort, mb.nfsPort))
-			sb.WriteString(fmt.Sprintf("initrd http://%s:%d/boot/%s/initrd\n", mb.serverAddr, mb.httpPort, cacheDir))
+			sb.WriteString(fmt.Sprintf("kernel http://%s:%d/boot/%s/vmlinuz initrd=initrd root=/dev/nfs boot=casper netboot=nfs nfsroot=%s:/%s/iso,vers=3,tcp,port=%d,mountport=%d,nolock ip=dhcp || goto failed\n", mb.serverAddr, mb.httpPort, cacheDir, mb.serverAddr, nfsPath, mb.nfsPort, mb.nfsPort))
+			sb.WriteString(fmt.Sprintf("initrd http://%s:%d/boot/%s/initrd || goto failed\n", mb.serverAddr, mb.httpPort, cacheDir))
 			sb.WriteString("boot || goto failed\n")
 
 		case "kernel":
@@ -523,11 +523,11 @@ func (mb *MenuBuilder) buildImageBootSections() string {
 				params = " " + params
 			}
 			sb.WriteString("iseq ${platform} efi || goto uki_needs_uefi\n")
-			sb.WriteString(fmt.Sprintf("kernel %s/isos/%s?mac=%s%s\n", baseURL, encodedFilename, mb.macAddress, params))
+			sb.WriteString(fmt.Sprintf("kernel %s/isos/%s?mac=%s%s || goto failed\n", baseURL, encodedFilename, mb.macAddress, params))
 			sb.WriteString("boot || goto failed\n")
 
 		default:
-			sb.WriteString(fmt.Sprintf("sanboot --no-describe --drive 0x80 %s/isos/%s?mac=%s\n", mb.assetBase(&img), encodedFilename, mb.macAddress))
+			sb.WriteString(fmt.Sprintf("sanboot --no-describe --drive 0x80 %s/isos/%s?mac=%s || goto failed\n", mb.assetBase(&img), encodedFilename, mb.macAddress))
 		}
 
 		sb.WriteString(mb.imageSectionReturn(&img))
@@ -625,7 +625,7 @@ func (mb *MenuBuilder) buildKernelBootSection(img *models.Image, encodedFilename
 			}
 			fmt.Fprintf(&sb, "initrd --name boot.wim %s/boot/%s/iso/%s boot.wim", baseURL, cacheDir, encodePathSegments(wimPath))
 		}
-		sb.WriteByte('\n')
+		sb.WriteString(" || goto failed\n")
 		sb.WriteString("boot || goto failed\n")
 
 	default:
@@ -634,10 +634,10 @@ func (mb *MenuBuilder) buildKernelBootSection(img *models.Image, encodedFilename
 		if img.InitrdOverride != "" {
 			initrdName = "--name initrd "
 		}
-		sb.WriteString(fmt.Sprintf("kernel %s/boot/%s/%s%s%s\n", baseURL, cacheDir, encodePathSegments(kernelPath), autoInstallParam, bootParams))
-		sb.WriteString(fmt.Sprintf("initrd %s%s/boot/%s/%s\n", initrdName, baseURL, cacheDir, encodePathSegments(initrdPath)))
+		sb.WriteString(fmt.Sprintf("kernel %s/boot/%s/%s%s%s || goto failed\n", baseURL, cacheDir, encodePathSegments(kernelPath), autoInstallParam, bootParams))
+		sb.WriteString(fmt.Sprintf("initrd %s%s/boot/%s/%s || goto failed\n", initrdName, baseURL, cacheDir, encodePathSegments(initrdPath)))
 		if img.Distro == autoinstall.DistroProxmox {
-			sb.WriteString(fmt.Sprintf("initrd %s/isos/%s?mac=%s proxmox.iso\n", baseURL, encodedFilename, mb.macAddress))
+			sb.WriteString(fmt.Sprintf("initrd %s/isos/%s?mac=%s proxmox.iso || goto failed\n", baseURL, encodedFilename, mb.macAddress))
 		}
 		if img.ShimPath != "" {
 			sb.WriteString(fmt.Sprintf("iseq ${platform} efi && shim %s/boot/%s/%s ||\n", baseURL, cacheDir, encodePathSegments(img.ShimPath)))
@@ -786,16 +786,16 @@ func (mb *MenuBuilder) buildFooter() string {
 				sb.WriteString(fmt.Sprintf("chain %s || goto failed\n\n", t.KernelURL))
 			}
 		case "memdisk":
-			sb.WriteString(fmt.Sprintf("initrd %s\n", t.KernelURL))
+			sb.WriteString(fmt.Sprintf("initrd %s || goto failed\n", t.KernelURL))
 			sb.WriteString("chain memdisk raw || goto failed\n\n")
 		default:
 			params := t.BootParams
 			if t.InitrdURL != "" && !hasInitrdParam(params) {
 				params = strings.TrimSpace("initrd=initrd " + params)
 			}
-			sb.WriteString(fmt.Sprintf("kernel %s %s\n", t.KernelURL, params))
+			sb.WriteString(fmt.Sprintf("kernel %s %s || goto failed\n", t.KernelURL, params))
 			if t.InitrdURL != "" {
-				sb.WriteString(fmt.Sprintf("initrd --name initrd %s\n", t.InitrdURL))
+				sb.WriteString(fmt.Sprintf("initrd --name initrd %s || goto failed\n", t.InitrdURL))
 			}
 			sb.WriteString("boot || goto failed\n\n")
 		}
@@ -832,8 +832,9 @@ echo This image is a unified kernel image and needs a UEFI client.
 goto failed
 
 :failed
-echo Boot failed, returning to menu in 5 seconds...
-sleep 5
+echo Boot failed. Check the error above.
+imgfree ||
+prompt Press any key to return to the menu... ||
 goto start
 `)
 	return sb.String()

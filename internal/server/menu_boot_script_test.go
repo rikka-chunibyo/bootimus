@@ -10,7 +10,7 @@ import (
 const customWinPEScript = `kernel {{BASE_URL}}/wimboot
 initrd {{BASE_URL}}/boot/{{CACHE_DIR}}/iso/Boot/BCD bcd
 initrd {{BASE_URL}}/boot/{{CACHE_DIR}}/iso/Boot/boot.sdi boot.sdi
-initrd {{BASE_URL}}/boot/{{CACHE_DIR}}/iso/sources/boot.wim boot.wim
+initrd {{BASE_URL}}/boot/{{CACHE_DIR}}/iso/sources/boot.wim boot.wim || goto failed
 boot || goto failed`
 
 func TestBuildCustomBootScriptReplacesGeneratedCommands(t *testing.T) {
@@ -34,7 +34,7 @@ chain --autofree http://10.0.0.1:8080/boot-event?mac=aa:bb:cc:dd:ee:ff&image=17 
 kernel http://10.0.0.1:8080/wimboot
 initrd http://10.0.0.1:8080/boot/windows%20pe/iso/Boot/BCD bcd
 initrd http://10.0.0.1:8080/boot/windows%20pe/iso/Boot/boot.sdi boot.sdi
-initrd http://10.0.0.1:8080/boot/windows%20pe/iso/sources/boot.wim boot.wim
+initrd http://10.0.0.1:8080/boot/windows%20pe/iso/sources/boot.wim boot.wim || goto failed
 boot || goto failed
 goto start
 `
@@ -118,7 +118,7 @@ func TestBuildWindowsBootSectionSendsMediaBootFiles(t *testing.T) {
 	want := `kernel http://10.0.0.1:8080/wimboot || goto failed
 initrd --name BCD http://10.0.0.1:8080/boot/windows-pe-amd64/iso/Boot/BCD BCD || goto failed
 initrd --name boot.sdi http://10.0.0.1:8080/boot/windows-pe-amd64/iso/Boot/boot.sdi boot.sdi || goto failed
-initrd --name boot.wim http://10.0.0.1:8080/boot/windows-pe-amd64/iso/sources/boot.wim boot.wim
+initrd --name boot.wim http://10.0.0.1:8080/boot/windows-pe-amd64/iso/sources/boot.wim boot.wim || goto failed
 boot || goto failed
 `
 	if !strings.HasSuffix(out, want) {

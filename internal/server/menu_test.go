@@ -118,10 +118,10 @@ func TestBuildKernelBootSectionProxmoxLoadsISOAsSecondInitrd(t *testing.T) {
 	mb := testMenuBuilder(map[uint]string{7: "proxmox"})
 
 	out := mb.buildKernelBootSection(img, "proxmox-ve_9.1-1.iso", "proxmox-ve_9.1-1")
-	if !strings.Contains(out, "initrd http://10.0.0.1:8080/boot/proxmox-ve_9.1-1/initrd\n") {
+	if !strings.Contains(out, "initrd http://10.0.0.1:8080/boot/proxmox-ve_9.1-1/initrd || goto failed\n") {
 		t.Errorf("expected the installer initrd line, got:\n%s", out)
 	}
-	if !strings.Contains(out, "initrd http://10.0.0.1:8080/isos/proxmox-ve_9.1-1.iso?mac=aa:bb:cc:dd:ee:ff proxmox.iso\n") {
+	if !strings.Contains(out, "initrd http://10.0.0.1:8080/isos/proxmox-ve_9.1-1.iso?mac=aa:bb:cc:dd:ee:ff proxmox.iso || goto failed\n") {
 		t.Errorf("expected the ISO to be loaded as proxmox.iso, got:\n%s", out)
 	}
 }
@@ -266,7 +266,7 @@ func TestBuildFooterToolKernelGetsInitrdName(t *testing.T) {
 	if !strings.Contains(out, "kernel http://10.0.0.1:8080/tools/clonezilla/live/vmlinuz initrd=initrd boot=live ") {
 		t.Errorf("expected initrd=initrd on the tool kernel line, got:\n%s", out)
 	}
-	if !strings.Contains(out, "initrd --name initrd http://10.0.0.1:8080/tools/clonezilla/live/initrd.img\n") {
+	if !strings.Contains(out, "initrd --name initrd http://10.0.0.1:8080/tools/clonezilla/live/initrd.img || goto failed\n") {
 		t.Errorf("expected the tool initrd to be named initrd, got:\n%s", out)
 	}
 	if strings.Contains(out, "memtest64.bin initrd=") {
@@ -338,8 +338,8 @@ func TestBuildImageBootSectionsUKI(t *testing.T) {
 	for _, want := range []string{
 		":iso21\n",
 		"iseq ${platform} efi || goto uki_needs_uefi\n",
-		"kernel http://10.0.0.1:8080/isos/hello-world.efi?mac=aa:bb:cc:dd:ee:ff audit=0\n",
-		"kernel http://10.0.0.1:8080/isos/lab/bare.efi?mac=aa:bb:cc:dd:ee:ff\n",
+		"kernel http://10.0.0.1:8080/isos/hello-world.efi?mac=aa:bb:cc:dd:ee:ff audit=0 || goto failed\n",
+		"kernel http://10.0.0.1:8080/isos/lab/bare.efi?mac=aa:bb:cc:dd:ee:ff || goto failed\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("expected %q in:\n%s", want, out)
@@ -384,7 +384,7 @@ func TestBuildWinPEBootSectionUsesSelectedWIM(t *testing.T) {
 	if !strings.Contains(out, "kernel http://10.0.0.1:8080/wimboot index=2 || goto failed\n") {
 		t.Errorf("expected the WIM index on the wimboot line, got:\n%s", out)
 	}
-	if !strings.Contains(out, "initrd --name boot.wim http://10.0.0.1:8080/boot/WinPE_Strelec/iso/SSTR/strelec10x64%20Eng.wim boot.wim\n") {
+	if !strings.Contains(out, "initrd --name boot.wim http://10.0.0.1:8080/boot/WinPE_Strelec/iso/SSTR/strelec10x64%20Eng.wim boot.wim || goto failed\n") {
 		t.Errorf("expected the selected WIM as the initrd, got:\n%s", out)
 	}
 	if strings.Contains(out, "iso-url=") || strings.Contains(out, "sources/boot.wim") {
